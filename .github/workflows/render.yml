@@ -1,22 +1,26 @@
-name: Render Hikaya Short
+name: Render Video
 
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
+  workflow_dispatch:
 
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: "20"
 
-      - uses: actions/setup-python@v5
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
@@ -24,8 +28,7 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng libsndfile1 python3-pip
           python3 -m pip install --upgrade pip
-          python3 -m pip install --no-cache-dir TTS "transformers==4.41.2" torchcodec
-
+          python3 -m pip install --no-cache-dir "numpy<2" TTS "transformers==4.41.2" torchcodec
 
       - name: Generate speech.wav
         env:
@@ -49,18 +52,36 @@ jobs:
             mv public/najdi_ref_clean.wav public/najdi_ref.wav
           fi
           ls -lh public/najdi_ref.wav
+
+          cat << 'EOF' > /tmp/extract_narration.mjs
+          import fs from "node:fs";
+          const outPath = "public/_tts_text.txt";
+          const fallbackText =
+            "رجل قتل تسعة وتسعين نفسًا، فهل لتوبته باب؟ سأل عابدًا: هل لي من توبة؟ فقال العابد: لا، فقتله فأتمّ به المئة. ثم سأل عالمًا، فقال له: ومن يحول بينك وبين التوبة؟ اذهب إلى أرض أهلها صالحون. مشى الرجل في الطريق، فأدركه الموت في منتصفه، فاختصمت فيه ملائكة الرحمة وملائكة العذاب. فأُمروا أن يقيسوا المسافة، فوُجد أقرب إلى الأرض الطيبة بشبر، فغُفر له. كم كان بينه وبين الجنة؟";
+          let text = fallbackText;
+          if (fs.existsSync("src/episodeProps.ts")) {
+            const raw = fs.readFileSync("src/episodeProps.ts", "utf8");
+            const matches = [...raw.matchAll(/narration:\s*["'`]([\s\S]*?)["'`]/g)].map((m) =>
+              m[1].replace(/\s+/g, " ").trim()
+            );
+            if (matches.length > 0) {
+              text = matches.join(" ");
+            }
+          }
+          fs.writeFileSync(outPath, text, "utf8");
+          EOF
+
+          node /tmp/extract_narration.mjs
           node scripts/generate-speech.mjs
 
-
-
-
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Render video
-        run: npx remotion render HikayaAlImanStory out/hikaya-shorts.mp4 --public-dir public --log=error
+        run: npx remotion render src/index.ts HikayaEpisode out/output.mp4 --codec h264
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload rendered video
+        uses: actions/upload-artifact@v4
         with:
-          name: hikaya-short
-          path: out/hikaya-shorts.mp4
+          name: hikaya-video
+          path: out/output.mp4
