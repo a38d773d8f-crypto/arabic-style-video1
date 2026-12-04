@@ -1,10 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useMemo } from "react";
 import {
   AbsoluteFill,
   Audio,
   Sequence,
-  continueRender,
-  delayRender,
   interpolate,
   spring,
   staticFile,
@@ -12,464 +10,431 @@ import {
   useVideoConfig,
 } from "remotion";
 import {
-  Cue,
-  FPS,
-  HikayaProps,
-  Mood,
-  TOTAL_FRAMES,
-  VisualKind,
+  episodeProps,
+  EpisodeScene,
+  HikayaEpisodeProps,
 } from "./episodeProps";
 
-const PALETTE: Record<Mood, { bg: string; fg: string; hi: string }> = {
-  calm: { bg: "#F4EFE2", fg: "#141414", hi: "#F04E18" },
-  dark: { bg: "#141414", fg: "#F4EFE2", hi: "#F04E18" },
-  fire: { bg: "#F04E18", fg: "#141414", hi: "#FFFFFF" },
-};
+const FONT_CSS = `
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@500;700;800;900&family=Tajawal:wght@500;700;800&display=swap');
+`;
 
-const ARABIC_FONT =
-  '"Cairo", "Noto Sans Arabic", "Tajawal", "Droid Arabic Kufi", sans-serif';
-
-const clamp = {
-  extrapolateLeft: "clamp" as const,
-  extrapolateRight: "clamp" as const,
-};
-
-// تحميل خط Cairo بجميع أوزانه وانتظار جاهزيته لمنع تكسّر الحروف العربية
-const FontGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [handle] = useState(() => delayRender("Loading Arabic Cairo font"));
-
-  useEffect(() => {
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      continueRender(handle);
-    };
-
-    const style = document.createElement("style");
-    style.textContent = `
-      @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&display=swap');
-      * {
-        font-feature-settings: "liga" 1, "calt" 1;
-        text-rendering: optimizeLegibility;
-      }
-    `;
-    document.head.appendChild(style);
-
-    Promise.all([
-      document.fonts.load("600 40px Cairo"),
-      document.fonts.load("800 60px Cairo"),
-      document.fonts.load("900 100px Cairo"),
-      document.fonts.ready,
-    ])
-      .catch(() => undefined)
-      .finally(() => {
-        setTimeout(finish, 300);
-      });
-
-    const timeout = setTimeout(finish, 12000);
-    return () => clearTimeout(timeout);
-  }, [handle]);
-
-  return <>{children}</>;
-};
-
-const Visual: React.FC<{
-  kind: VisualKind;
-  t: number;
-  s: number;
-  f: number;
-  fps: number;
-  p: { bg: string; fg: string; hi: string };
-}> = ({ kind, t, s, f, fps, p }) => {
-  const enter = Math.min(
-    1,
-    spring({ frame: f, fps, config: { damping: 14, stiffness: 200 } })
-  );
-  const box = {
-    position: "absolute" as const,
-    left: 0,
-    top: 0,
-    width: 1080,
-    height: 1920,
-  };
-
-  switch (kind) {
-    case "timer": {
-      const C = 2 * Math.PI * 260;
-      const sec = Math.max(0, Math.round(180 * (1 - t)));
-      const mm = String(Math.floor(sec / 60)).padStart(2, "0");
-      const ss = String(sec % 60).padStart(2, "0");
-      return (
-        <svg style={box} viewBox="0 0 1080 1920">
-          <circle
-            cx={540}
-            cy={640}
-            r={260}
-            fill="none"
-            stroke={p.fg}
-            strokeOpacity={0.15}
-            strokeWidth={24}
-          />
-          <circle
-            cx={540}
-            cy={640}
-            r={260}
-            fill="none"
-            stroke={p.hi}
-            strokeWidth={24}
-            strokeLinecap="round"
-            strokeDasharray={C}
-            strokeDashoffset={C * t}
-            transform="rotate(-90 540 640)"
-          />
-          <text
-            x={540}
-            y={690}
-            textAnchor="middle"
-            fontFamily={ARABIC_FONT}
-            fontWeight={900}
-            fontSize={150}
-            fill={p.fg}
-          >
-            {mm}:{ss}
-          </text>
-        </svg>
-      );
-    }
-    case "message": {
-      const y = interpolate(enter, [0, 1], [-420, 0], clamp);
-      return (
-        <svg style={box} viewBox="0 0 1080 1920">
-          <g transform={`translate(0 ${y})`}>
-            <rect x={140} y={500} width={800} height={260} rx={60} fill={p.fg} />
-            <text
-              x={880}
-              y={610}
-              textAnchor="end"
-              direction="rtl"
-              unicodeBidi="plaintext"
-              fontFamily={ARABIC_FONT}
-              fontWeight={900}
-              fontSize={64}
-              fill={p.bg}
-            >
-              رسالة جديدة
-            </text>
-            <text
-              x={880}
-              y={710}
-              textAnchor="end"
-              fontFamily={ARABIC_FONT}
-              fontWeight={900}
-              fontSize={80}
-              fill={p.hi}
-            >
-              00:00
-            </text>
-          </g>
-        </svg>
-      );
-    }
-    case "pause": {
-      const br = Math.sin((s * Math.PI) / 2);
-      return (
-        <svg style={box} viewBox="0 0 1080 1920">
-          {[0, 1, 2].map((i) => (
-            <circle
-              key={i}
-              cx={540}
-              cy={640}
-              r={140 + i * 90 + br * 50}
-              fill="none"
-              stroke={i === 0 ? p.hi : p.fg}
-              strokeOpacity={1 - i * 0.25}
-              strokeWidth={16}
-            />
-          ))}
-        </svg>
-      );
-    }
-    case "anger": {
-      return (
-        <svg style={box} viewBox="0 0 1080 1920">
-          {[0, 1, 2, 3].map((i) => {
-            const ph = (s * 1.2 + i / 4) % 1;
-            return (
-              <circle
-                key={i}
-                cx={540}
-                cy={640}
-                r={80 + ph * 420}
-                fill="none"
-                stroke={p.hi}
-                strokeWidth={18}
-                opacity={1 - ph}
-              />
-            );
-          })}
-          <circle cx={540} cy={640} r={70} fill={p.hi} />
-        </svg>
-      );
-    }
-    case "phone": {
-      const k = interpolate(t, [0.55, 0.85], [1, 0.02], clamp);
-      return (
-        <svg style={box} viewBox="0 0 1080 1920">
-          <g transform={`translate(540 640) scale(1 ${k}) translate(-540 -640)`}>
-            <rect
-              x={390}
-              y={340}
-              width={300}
-              height={600}
-              rx={50}
-              fill="none"
-              stroke={p.fg}
-              strokeWidth={18}
-            />
-            <circle cx={540} cy={860} r={14} fill={p.hi} />
-          </g>
-        </svg>
-      );
-    }
-    case "morning": {
-      const sunY = interpolate(t, [0, 1], [1120, 560], clamp);
-      return (
-        <svg style={box} viewBox="0 0 1080 1920">
-          <circle cx={540} cy={sunY} r={150} fill={p.hi} />
-          <rect x={0} y={1120} width={1080} height={10} fill={p.fg} />
-        </svg>
-      );
-    }
-    case "fight": {
-      const shake = t < 0.6 ? Math.sin(s * 40) * 8 : 0;
-      const btn = interpolate(t, [0.6, 0.85], [1, 0], clamp);
-      const erase = interpolate(t, [0.6, 0.9], [0, 1], clamp);
-      return (
-        <svg style={box} viewBox="0 0 1080 1920">
-          <g opacity={btn} transform={`translate(${shake} 0)`}>
-            <rect x={340} y={600} width={400} height={130} rx={65} fill={p.hi} />
-            <text
-              x={540}
-              y={690}
-              textAnchor="middle"
-              direction="rtl"
-              unicodeBidi="plaintext"
-              fontFamily={ARABIC_FONT}
-              fontWeight={900}
-              fontSize={70}
-              fill={p.fg}
-            >
-              إرسال
-            </text>
-          </g>
-          <text
-            x={540}
-            y={690}
-            textAnchor="middle"
-            direction="rtl"
-            unicodeBidi="plaintext"
-            fontFamily={ARABIC_FONT}
-            fontWeight={900}
-            fontSize={70}
-            fill={p.fg}
-            opacity={erase}
-          >
-            مُسح
-          </text>
-        </svg>
-      );
-    }
-    case "shield": {
-      return (
-        <svg style={box} viewBox="0 0 1080 1920">
-          <path
-            d="M540 380 L720 450 L720 620 C720 800 600 900 540 940 C480 900 360 800 360 620 L360 450 Z"
-            pathLength={1}
-            fill="none"
-            stroke={p.hi}
-            strokeWidth={22}
-            strokeDasharray={1}
-            strokeDashoffset={1 - enter}
-          />
-        </svg>
-      );
-    }
-  }
-};
-
-const CueScene: React.FC<{ cue: Cue }> = ({ cue }) => {
-  const f = useCurrentFrame();
+const SceneView: React.FC<{
+  scene: EpisodeScene;
+  palette: HikayaEpisodeProps["palette"];
+  seriesTitle: string;
+  channelHandle: string;
+  ctaText: string;
+  sourceLabel: string;
+  sceneIndex: number;
+  totalScenes: number;
+}> = ({
+  scene,
+  palette,
+  seriesTitle,
+  channelHandle,
+  ctaText,
+  sourceLabel,
+  sceneIndex,
+  totalScenes,
+}) => {
+  const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
-  const p = PALETTE[cue.mood];
 
-  const t = f / durationInFrames;
-  const s = f / fps;
-  const scale = 1 + t * 0.05;
-  const shake = cue.mood === "fire" ? Math.sin(s * 28) * 4 : 0;
-
-  const words = cue.text.split(" ");
-  const groups: string[] = [];
-  for (let i = 0; i < words.length; i += 3) {
-    groups.push(words.slice(i, i + 3).join(" "));
-  }
-
-  const per = durationInFrames / groups.length;
-  const gi = Math.min(groups.length - 1, Math.floor(f / per));
-  const lf = f - gi * per;
-  const enter = spring({
-    frame: lf,
+  const enterProgress = spring({
+    frame,
     fps,
-    config: { damping: 14, stiffness: 220, mass: 0.6 },
+    config: { damping: 18, stiffness: 130, mass: 0.9 },
   });
 
+  const continuousDrift = interpolate(frame, [0, durationInFrames], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+
+  const fadeOut = interpolate(
+    frame,
+    [Math.max(0, durationInFrames - 8), durationInFrames],
+    [1, 0],
+    {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    }
+  );
+
+  const headlineTranslateY = interpolate(enterProgress, [0, 1], [36, 0]);
+  const cameraScale = interpolate(continuousDrift, [0, 1], [1, 1.045]);
+  const glowShiftX = interpolate(continuousDrift, [0, 1], [-28, 28]);
+  const glowShiftY = interpolate(continuousDrift, [0, 1], [22, -22]);
+
+  const words = useMemo(() => {
+    return scene.headline.split(/\s+/).filter(Boolean);
+  }, [scene.headline]);
+
+  const isDarkEmphasis =
+    scene.visualTheme === "hook99" || scene.visualTheme === "shock100";
+
+  const surfaceBg = isDarkEmphasis ? palette.ink : palette.background;
+  const primaryTextColor = isDarkEmphasis ? palette.background : palette.ink;
+  const secondaryTextColor = isDarkEmphasis
+    ? "#E5D8C5"
+    : palette.primary;
+
+  const isLastScene = sceneIndex === totalScenes - 1;
+
   return (
-    <AbsoluteFill style={{ background: p.bg, overflow: "hidden" }}>
-      <AbsoluteFill style={{ transform: `scale(${scale}) translateX(${shake}px)` }}>
-        <Visual kind={cue.visual} t={t} s={s} f={f} fps={fps} p={p} />
+    <AbsoluteFill
+      dir="rtl"
+      style={{
+        backgroundColor: surfaceBg,
+        fontFamily: "'Cairo', 'Tajawal', sans-serif",
+        overflow: "hidden",
+        opacity: fadeOut,
+      }}
+    >
+      <style>{FONT_CSS}</style>
+
+      {/* طبقة الإضاءة والحركة المستمرة للكاميرا */}
+      <AbsoluteFill
+        style={{
+          transform: `scale(${cameraScale})`,
+          transformOrigin: "center center",
+        }}
+      >
         <div
-          dir="rtl"
           style={{
             position: "absolute",
-            left: 60,
-            right: 60,
-            top: 1210,
-            direction: "rtl",
-            unicodeBidi: "plaintext",
-            textAlign: "center",
-            fontFamily: ARABIC_FONT,
-            fontWeight: 900,
-            letterSpacing: 0,
-            wordSpacing: "normal",
-            color: p.fg,
-            lineHeight: 1.35,
-            transform: `scale(${0.75 + 0.25 * enter})`,
-            opacity: Math.min(1, enter),
+            width: 780,
+            height: 780,
+            borderRadius: "50%",
+            top: "14%",
+            right: "-16%",
+            transform: `translate3d(${glowShiftX}px, ${glowShiftY}px, 0)`,
+            background: isDarkEmphasis
+              ? `radial-gradient(circle, ${palette.accent}33 0%, rgba(0,0,0,0) 70%)`
+              : `radial-gradient(circle, ${palette.accent}24 0%, rgba(0,0,0,0) 72%)`,
+            filter: "blur(18px)",
+          }}
+        />
+        <div
+          style={{
+            position: "absolute",
+            width: 660,
+            height: 660,
+            borderRadius: "50%",
+            bottom: "12%",
+            left: "-18%",
+            transform: `translate3d(${-glowShiftX * 0.8}px, ${-glowShiftY * 0.8}px, 0)`,
+            background: isDarkEmphasis
+              ? `radial-gradient(circle, ${palette.primary}55 0%, rgba(0,0,0,0) 72%)`
+              : `radial-gradient(circle, ${palette.primary}18 0%, rgba(0,0,0,0) 72%)`,
+            filter: "blur(24px)",
+          }}
+        />
+
+        {/* ظل رمزي هادئ يعبّر عن المشهد دون تجسيد وجوه */}
+        <div
+          style={{
+            position: "absolute",
+            top: 290,
+            left: "50%",
+            transform: `translateX(calc(-50% + ${glowShiftX * 0.45}px))`,
+            width: 310,
+            height: 310,
+            borderRadius: "50%",
+            border: `2px solid ${palette.accent}44`,
+            background: isDarkEmphasis
+              ? "linear-gradient(180deg, rgba(184,115,51,0.18) 0%, rgba(28,21,16,0.05) 100%)"
+              : "linear-gradient(180deg, rgba(74,46,27,0.10) 0%, rgba(184,115,51,0.06) 100%)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
           }}
         >
-          {groups[gi].split(" ").map((w, i) => {
-            const cleanWord = w.replace(/[،.:؛؟!]/g, "");
-            const hot =
-              cue.highlight.includes(w) || cue.highlight.includes(cleanWord);
+          <span
+            style={{
+              fontFamily: "'Cairo', sans-serif",
+              fontWeight: 900,
+              fontSize: scene.visualTheme === "hook99" || scene.visualTheme === "shock100" ? 112 : 52,
+              color: palette.accent,
+              letterSpacing: 1,
+            }}
+          >
+            {scene.visualTheme === "hook99"
+              ? "99"
+              : scene.visualTheme === "shock100"
+              ? "100"
+              : scene.visualTheme === "path"
+              ? "التوبة"
+              : scene.visualTheme === "judgment"
+              ? "الرحمة"
+              : "شبر"}
+          </span>
+        </div>
+      </AbsoluteFill>
+
+      {/* الإطار العلوي: اسم السلسلة والمعرّف المعزول */}
+      <div
+        style={{
+          position: "relative",
+          zIndex: 3,
+          padding: "76px 56px 0",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 16,
+        }}
+      >
+        <div
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 12,
+            padding: "10px 22px",
+            borderRadius: 999,
+            backgroundColor: isDarkEmphasis
+              ? "rgba(246, 239, 228, 0.10)"
+              : "rgba(74, 46, 27, 0.08)",
+            border: `1.5px solid ${palette.accent}66`,
+          }}
+        >
+          <span
+            style={{
+              width: 11,
+              height: 11,
+              borderRadius: "50%",
+              backgroundColor: palette.accent,
+              display: "inline-block",
+            }}
+          />
+          <span
+            style={{
+              fontSize: 28,
+              fontWeight: 800,
+              color: isDarkEmphasis ? palette.background : palette.primary,
+            }}
+          >
+            {seriesTitle}
+          </span>
+        </div>
+
+        <span
+          dir="ltr"
+          style={{
+            direction: "ltr",
+            unicodeBidi: "isolate",
+            fontFamily: "'Tajawal', sans-serif",
+            fontSize: 26,
+            fontWeight: 700,
+            color: palette.accent,
+            padding: "8px 18px",
+            borderRadius: 999,
+            backgroundColor: isDarkEmphasis
+              ? "rgba(184, 115, 51, 0.16)"
+              : "rgba(184, 115, 51, 0.12)",
+          }}
+        >
+          {channelHandle}
+        </span>
+      </div>
+
+      {/* المحتوى الرئيسي في منتصف الشاشة */}
+      <div
+        style={{
+          position: "relative",
+          zIndex: 3,
+          flex: 1,
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          alignItems: "center",
+          padding: "360px 64px 220px",
+          textAlign: "center",
+          transform: `translateY(${headlineTranslateY}px)`,
+        }}
+      >
+        {scene.badgeText && (
+          <div
+            style={{
+              marginBottom: 24,
+              padding: "6px 20px",
+              borderRadius: 12,
+              backgroundColor: palette.accent,
+              color: palette.background,
+              fontSize: 24,
+              fontWeight: 800,
+            }}
+          >
+            {scene.badgeText}
+          </div>
+        )}
+
+        {/* العنوان الرئيسي كلمة بكلمة مع إبراز الكلمات المفتاحية */}
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            justifyContent: "center",
+            alignItems: "center",
+            columnGap: 16,
+            rowGap: 10,
+            maxWidth: 940,
+          }}
+        >
+          {words.map((word, idx) => {
+            const cleanWord = word.replace(/[…،.؟!:«»"()]/g, "");
+            const isHighlighted = scene.highlightWords.some(
+              (hw) => cleanWord.includes(hw) || hw.includes(cleanWord)
+            );
+            const wordStart = idx * 2;
+            const wordOpacity = interpolate(
+              frame,
+              [wordStart, wordStart + 6],
+              [0.25, 1],
+              {
+                extrapolateLeft: "clamp",
+                extrapolateRight: "clamp",
+              }
+            );
+
             return (
               <span
-                key={`${gi}-${i}`}
+                key={`${scene.id}-w-${idx}`}
                 style={{
-                  display: "inline-block",
-                  fontSize: hot ? 132 : 92,
-                  color: hot ? p.hi : p.fg,
-                  marginInline: 10,
-                  letterSpacing: 0,
+                  opacity: wordOpacity,
+                  fontSize: isHighlighted ? 68 : 58,
+                  lineHeight: 1.35,
+                  fontWeight: isHighlighted ? 900 : 800,
+                  color: isHighlighted ? palette.accent : primaryTextColor,
+                  textShadow: isHighlighted
+                    ? `0 6px 24px ${palette.accent}44`
+                    : "none",
                 }}
               >
-                {w}
+                {word}
               </span>
             );
           })}
         </div>
-      </AbsoluteFill>
-    </AbsoluteFill>
-  );
-};
 
-const Brand: React.FC<{ channel: string }> = ({ channel }) => (
-  <div
-    style={{
-      position: "absolute",
-      top: 90,
-      left: 0,
-      right: 0,
-      display: "flex",
-      justifyContent: "center",
-    }}
-  >
-    <div
-      dir="ltr"
-      style={{
-        background: "rgba(20,20,20,0.85)",
-        color: "#F4EFE2",
-        padding: "18px 40px",
-        borderRadius: 60,
-        fontFamily: ARABIC_FONT,
-        fontWeight: 800,
-        fontSize: 40,
-        direction: "ltr",
-      }}
-    >
-      {channel}
-    </div>
-  </div>
-);
+        {/* النص الداعم */}
+        {scene.supportingText && (
+          <p
+            style={{
+              marginTop: 32,
+              fontSize: 36,
+              lineHeight: 1.5,
+              fontWeight: 700,
+              color: secondaryTextColor,
+              maxWidth: 880,
+            }}
+          >
+            {scene.supportingText}
+          </p>
+        )}
 
-const EndCta: React.FC<{ channel: string }> = ({ channel }) => {
-  const f = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const e = Math.min(
-    1,
-    spring({ frame: f, fps, config: { damping: 12, stiffness: 180 } })
-  );
-  return (
-    <AbsoluteFill>
+        {/* عبارة الختام المرتبطة بالبداية */}
+        {isLastScene && (
+          <div
+            style={{
+              marginTop: 42,
+              padding: "18px 34px",
+              borderRadius: 24,
+              backgroundColor: palette.primary,
+              border: `2px solid ${palette.accent}`,
+              color: palette.background,
+              fontSize: 38,
+              fontWeight: 800,
+            }}
+          >
+            {ctaText}
+          </div>
+        )}
+      </div>
+
+      {/* تذييل المشهد: المصدر وشريط التقدم */}
       <div
         style={{
-          position: "absolute",
-          top: 1450,
-          left: 0,
-          right: 0,
+          position: "relative",
+          zIndex: 3,
+          padding: "0 56px 76px",
           display: "flex",
-          justifyContent: "center",
-          transform: `scale(${e})`,
+          flexDirection: "column",
+          gap: 18,
         }}
       >
+        {scene.showSourceNote && (
+          <div
+            style={{
+              textAlign: "center",
+              fontSize: 28,
+              fontWeight: 700,
+              color: palette.accent,
+            }}
+          >
+            {sourceLabel}
+          </div>
+        )}
+
         <div
-          dir="rtl"
           style={{
-            background: "#F04E18",
-            color: "#141414",
-            padding: "46px 64px",
-            borderRadius: 48,
-            textAlign: "center",
-            fontFamily: ARABIC_FONT,
-            fontWeight: 900,
-            direction: "rtl",
-            letterSpacing: 0,
+            width: "100%",
+            height: 8,
+            borderRadius: 999,
+            backgroundColor: isDarkEmphasis
+              ? "rgba(246, 239, 228, 0.16)"
+              : "rgba(74, 46, 27, 0.14)",
+            overflow: "hidden",
           }}
         >
-          <div style={{ fontSize: 92 }}>احفظ المقطع</div>
-          <div style={{ fontSize: 54, marginTop: 14 }}>
-            وتابع <span dir="ltr">{channel}</span>
-          </div>
+          <div
+            style={{
+              width: `${Math.min(100, Math.round(continuousDrift * 100))}%`,
+              height: "100%",
+              backgroundColor: palette.accent,
+            }}
+          />
         </div>
       </div>
     </AbsoluteFill>
   );
 };
 
-export const HikayaTemplate: React.FC<HikayaProps> = ({
-  cues,
-  channel,
-  audioFile,
-}) => (
-  <FontGate>
-    <AbsoluteFill style={{ background: "#141414" }}>
-      <Audio src={staticFile(audioFile)} />
-      {cues.map((c, i) => {
-        const from = Math.round(c.start * FPS);
-        const to = Math.round(c.end * FPS);
+export const HikayaTemplate: React.FC<HikayaEpisodeProps> = (props) => {
+  const data = props?.scenes?.length ? props : episodeProps;
+
+  let runningFrame = 0;
+
+  return (
+    <AbsoluteFill style={{ backgroundColor: data.palette.background }}>
+      {data.audioSrc && <Audio src={staticFile(data.audioSrc)} />}
+
+      {data.scenes.map((scene, index) => {
+        const fromFrame = runningFrame;
+        runningFrame += scene.durationInFrames;
+
         return (
           <Sequence
-            key={i}
-            from={from}
-            durationInFrames={Math.max(1, to - from)}
+            key={scene.id}
+            from={fromFrame}
+            durationInFrames={scene.durationInFrames}
+            name={scene.id}
           >
-            <CueScene cue={c} />
+            <SceneView
+              scene={scene}
+              palette={data.palette}
+              seriesTitle={data.seriesTitle}
+              channelHandle={data.channelHandle}
+              ctaText={data.ctaText}
+              sourceLabel={data.sourceLabel}
+              sceneIndex={index}
+              totalScenes={data.scenes.length}
+            />
           </Sequence>
         );
       })}
-      <Sequence from={TOTAL_FRAMES - 3 * FPS} durationInFrames={3 * FPS}>
-        <EndCta channel={channel} />
-      </Sequence>
-      <Brand channel={channel} />
     </AbsoluteFill>
-  </FontGate>
-);
+  );
+};
+
+export default HikayaTemplate;
