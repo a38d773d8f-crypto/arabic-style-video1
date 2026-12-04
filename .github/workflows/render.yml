@@ -26,7 +26,7 @@ jobs:
           pip install --upgrade pip
           pip install TTS edge-tts
 
-            - name: Generate speech.wav
+      - name: Generate speech.wav
         env:
           TTS_ENGINE: edge
           TTS_VOICE: ar-SA-MajedNeural
