@@ -1,66 +1,113 @@
-export const FPS = 60;
-export const DURATION_SEC = 44.16;
-export const TOTAL_FRAMES = Math.ceil(DURATION_SEC * FPS); // 1325
-
-export type Mood = "calm" | "dark" | "fire";
-export type VisualKind =
-  | "timer"
-  | "message"
-  | "pause"
-  | "anger"
-  | "phone"
-  | "morning"
-  | "fight"
-  | "shield";
-
-export interface Cue {
-  start: number;
-  end: number;
-  text: string;
-  mood: Mood;
-  visual: VisualKind;
-  highlight: string[];
+export interface EpisodeScene {
+  id: string;
+  headline: string;
+  supportingText?: string;
+  badgeText?: string;
+  narration: string;
+  durationInFrames: number;
+  highlightWords: string[];
+  visualTheme: "hook99" | "shock100" | "path" | "judgment" | "mercy";
+  showSourceNote?: boolean;
 }
 
-export interface HikayaProps {
-  channel: string;
-  audioFile: string;
-  cues: Cue[];
+export interface HikayaEpisodeProps {
+  seriesTitle: string;
+  channelHandle: string;
+  episodeTitle: string;
+  ctaText: string;
+  sourceLabel: string;
+  audioSrc: string;
+  fps: number;
+  width: number;
+  height: number;
+  palette: {
+    primary: string;
+    accent: string;
+    background: string;
+    ink: string;
+  };
+  scenes: EpisodeScene[];
 }
 
-export const HikayaProps: HikayaProps = {
-  channel: "@Hikaya-aliman",
-  audioFile: "speech.wav",
-  cues: [
-    { start: 0.0, end: 6.0, mood: "dark", visual: "timer",
-      text: "أسرع قرار خسر فيه صاحبه كان في ثلاث دقائق، لا خسارة مال ولا ضياع فرصة، بل خسارة راحة بال استمرت شهوراً.",
-      highlight: ["ثلاث", "دقائق", "شهوراً"] },
-    { start: 6.0, end: 11.5, mood: "dark", visual: "message",
-      text: "رسالة واحدة وصلت منتصف الليل، وكلمة استفزت الكبرياء، وأصابع تكتب رداً قاسياً بسرعة.",
-      highlight: ["منتصف", "الليل", "استفزت"] },
-    { start: 11.5, end: 15.0, mood: "fire", visual: "fight",
-      text: "وزر الإرسال جاهز، وثانية واحدة تفصل بين الهدوء والانفجار.",
-      highlight: ["ثانية", "الانفجار"] },
-    { start: 15.0, end: 19.0, mood: "calm", visual: "pause",
-      text: "توقف، تنفس، واسأل نفسك: هل هذا الرد يرفعك أم يجرك لمعركة لا رابح فيها؟",
-      highlight: ["توقف", "تنفس"] },
-    { start: 19.0, end: 23.0, mood: "fire", visual: "anger",
-      text: "غضب اللحظة يعميك عن الصورة الكاملة، والانتصار الحقيقي أحياناً في كلمة لم تُكتب.",
-      highlight: ["غضب", "الانتصار"] },
-    { start: 23.0, end: 27.0, mood: "dark", visual: "phone",
-      text: "مُسح الرد، وأُغلق الهاتف، ونام كما هو بقلب أخف وعقل أهدأ.",
-      highlight: ["مُسح", "أُغلق"] },
-    { start: 27.0, end: 31.0, mood: "calm", visual: "morning",
-      text: "في الصباح تغير كل شيء، الخصم ينتظر ردة فعل ولم يجد شيئاً.",
-      highlight: ["الصباح", "شيئاً"] },
-    { start: 31.0, end: 34.0, mood: "calm", visual: "morning",
-      text: "ومن لا يلتقط الطُعم لا يُصطاد.",
-      highlight: ["يُصطاد"] },
-    { start: 34.0, end: 38.5, mood: "fire", visual: "anger",
-      text: "نصف معاركنا نخسرها لأننا نرد في ذروة الانفعال، وضبط النفس ليس ضعفاً بل قوة من يملك زمام نفسه.",
-      highlight: ["ذروة", "ضبط", "قوة"] },
-    { start: 38.5, end: 44.16, mood: "calm", visual: "shield",
-      text: "قبل أن ترد، اسأل: هل يستحق السلام الداخلي أن يدفعه ثمناً؟",
-      highlight: ["السلام", "الداخلي"] },
+export const FPS = 30;
+
+export const episodeProps: HikayaEpisodeProps = {
+  seriesTitle: "حكايا الإيمان",
+  channelHandle: "@hikaya-aliman",
+  episodeTitle: "الرجل الذي قتل تسعة وتسعين نفسًا",
+  ctaText: "كم كان بينه وبين الجنة؟",
+  sourceLabel: "متفق عليه — رواه البخاري ومسلم",
+  audioSrc: "speech.wav",
+  fps: FPS,
+  width: 1080,
+  height: 1920,
+  palette: {
+    primary: "#4A2E1B",
+    accent: "#B87333",
+    background: "#F6EFE4",
+    ink: "#1C1510",
+  },
+  scenes: [
+    {
+      id: "scene-1-hook",
+      headline: "99 نفسًا… فهل لتوبته باب؟",
+      supportingText: "رجل قتل تسعة وتسعين نفسًا",
+      badgeText: "المشهد 1",
+      narration:
+        "رجل قتل تسعة وتسعين نفسًا، فهل لتوبته باب؟",
+      durationInFrames: 4 * FPS,
+      highlightWords: ["99", "توبته", "باب"],
+      visualTheme: "hook99",
+    },
+    {
+      id: "scene-2-hundred",
+      headline: "فسأله: هل لي من توبة؟ فقال: لا… فقتله فأتمّ به المئة",
+      supportingText: "سأل عابدًا فأغلق الباب في وجهه",
+      badgeText: "المشهد 2",
+      narration:
+        "سأل عابدًا: هل لي من توبة؟ فقال العابد: لا، فقتله فأتمّ به المئة.",
+      durationInFrames: 9 * FPS,
+      highlightWords: ["لا", "المئة", "100"],
+      visualTheme: "shock100",
+    },
+    {
+      id: "scene-3-scholar",
+      headline: "ومن يحول بينك وبين التوبة؟",
+      supportingText: "اذهب إلى أرض أهلها صالحون",
+      badgeText: "المشهد 3",
+      narration:
+        "ثم سأل عالمًا، فقال له: ومن يحول بينك وبين التوبة؟ اذهب إلى أرض أهلها صالحون.",
+      durationInFrames: 9 * FPS,
+      highlightWords: ["التوبة", "صالحون"],
+      visualTheme: "path",
+    },
+    {
+      id: "scene-4-midway",
+      headline: "أدركه الموت في منتصف الطريق",
+      supportingText: "فاختصمت فيه ملائكة الرحمة وملائكة العذاب",
+      badgeText: "المشهد 4",
+      narration:
+        "مشى الرجل في الطريق، فأدركه الموت في منتصفه، فاختصمت فيه ملائكة الرحمة وملائكة العذاب.",
+      durationInFrames: 10 * FPS,
+      highlightWords: ["الموت", "الرحمة", "العذاب"],
+      visualTheme: "judgment",
+    },
+    {
+      id: "scene-5-mercy",
+      headline: "أقرب إلى الأرض الطيبة بشبر… فغُفر له",
+      supportingText: "رحمة الله أوسع مما نظن",
+      badgeText: "المشهد 5",
+      narration:
+        "فأُمروا أن يقيسوا المسافة، فوُجد أقرب إلى الأرض الطيبة بشبر، فغُفر له. كم كان بينه وبين الجنة؟",
+      durationInFrames: 8 * FPS,
+      highlightWords: ["شبر", "فغُفر له", "الجنة"],
+      visualTheme: "mercy",
+      showSourceNote: true,
+    },
   ],
 };
+
+export const TOTAL_DURATION_IN_FRAMES = episodeProps.scenes.reduce(
+  (sum, scene) => sum + scene.durationInFrames,
+  0
+);
