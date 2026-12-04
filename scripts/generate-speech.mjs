@@ -10,22 +10,35 @@ const tempWav = path.join(publicDir, "_tts_temp.wav");
 const tempTxt = path.join(publicDir, "_tts_text.txt");
 const outputWav = path.join(publicDir, "speech.wav");
 
-if (!fs.existsSync(propsPath)) {
-  console.error("لم يتم العثور على src/episodeProps.ts");
-  process.exit(1);
+const fallbackStory = [
+  "رجل قتل تسعة وتسعين نفسًا، فهل لتوبته باب؟",
+  "سأل عابدًا: هل لي من توبة؟ فقال العابد: لا، فقتله فأتمّ به المئة.",
+  "ثم سأل عالمًا، فقال له: ومن يحول بينك وبين التوبة؟ اذهب إلى أرض أهلها صالحون.",
+  "مشى الرجل في الطريق، فأدركه الموت في منتصفه، فاختصمت فيه ملائكة الرحمة وملائكة العذاب.",
+  "فأُمروا أن يقيسوا المسافة، فوُجد أقرب إلى الأرض الطيبة بشبر، فغُفر له. كم كان بينه وبين الجنة؟",
+].join(" ");
+
+let fullScript = fallbackStory;
+
+if (fs.existsSync(propsPath)) {
+  const rawTs = fs.readFileSync(propsPath, "utf8");
+  const textMatches = [...rawTs.matchAll(/text:\s*"([^"]+)"/g)].map((m) =>
+    m[1].trim()
+  );
+  if (textMatches.length > 0) {
+    fullScript = textMatches.join(" ");
+  } else {
+    console.warn(
+      "تنبيه: لم يتم العثور على text في cues داخل src/episodeProps.ts، سيتم استخدام نص القصة الافتراضي."
+    );
+  }
+} else {
+  console.warn(
+    "تنبيه: لم يتم العثور على src/episodeProps.ts، سيتم استخدام نص القصة الافتراضي."
+  );
 }
 
-const rawTs = fs.readFileSync(propsPath, "utf8");
-const textMatches = [...rawTs.matchAll(/text:\s*"([^"]+)"/g)].map((m) =>
-  m[1].trim()
-);
-
-if (textMatches.length === 0) {
-  console.error("لم يتم العثور على أي نصوص داخل cues في src/episodeProps.ts");
-  process.exit(1);
-}
-
-const fullScript = textMatches.join(" ").replace(/\s+/g, " ").trim();
+fullScript = fullScript.replace(/\s+/g, " ").trim();
 fs.mkdirSync(publicDir, { recursive: true });
 fs.writeFileSync(tempTxt, fullScript, "utf8");
 
