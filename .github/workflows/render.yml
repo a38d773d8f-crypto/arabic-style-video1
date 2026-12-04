@@ -26,15 +26,14 @@ jobs:
           pip install --upgrade pip
           pip install TTS edge-tts
 
-      - name: Generate speech.wav
+            - name: Generate speech.wav
         env:
-          COQUI_TOS_AGREED: "1"
-          TTS_ENGINE: xtts
-          TTS_REF: public/najdi_ref.wav
-          # لتجربة صوت ماجد مؤقتاً:
-          # TTS_ENGINE: edge
-          # TTS_VOICE: ar-SA-MajedNeural
+          TTS_ENGINE: edge
+          TTS_VOICE: ar-SA-MajedNeural
+          TTS_RATE: "+8%"
+          TTS_PITCH: "-2Hz"
         run: node scripts/generate-speech.mjs
+
 
       - name: Install dependencies
         run: npm install
