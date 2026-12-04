@@ -25,22 +25,24 @@ if (textMatches.length === 0) {
   process.exit(1);
 }
 
-// دمج النصوص بوقفة قصيرة طبيعية بين الجمل
-const fullScript = textMatches.join(" ... ");
+// دمج النصوص بإيقاع حيوي ومتصل دون فجوات طويلة
+const fullScript = textMatches.join(" ").replace(/\s+/g, " ").trim();
 fs.mkdirSync(publicDir, { recursive: true });
 
-// توليد الصوت عبر edge-tts إلى ملف مؤقت ثم تحويله إلى speech.wav نظيف
-const voice = process.env.TTS_VOICE || "ar-SA-HamedNeural";
-const rate = process.env.TTS_RATE || "+0%";
+// صوت ماجد من مايكروسوفت بإيقاع وحيوية مناسبة للقصص القصيرة
+const voice = process.env.TTS_VOICE || "ar-SA-MajedNeural";
+const rate = process.env.TTS_RATE || "+15%";
+const pitch = process.env.TTS_PITCH || "+5Hz";
 
 const escapedText = fullScript.replace(/"/g, '\\"');
 execSync(
-  `edge-tts --voice "${voice}" --rate="${rate}" --text "${escapedText}" --write-media "${tempMp3}"`,
+  `edge-tts --voice "${voice}" --rate="${rate}" --pitch="${pitch}" --text "${escapedText}" --write-media "${tempMp3}"`,
   { stdio: "inherit" }
 );
 
+// تحويل الملف إلى speech.wav نظيف وتوحيد مستوى الصوت
 execSync(
-  `ffmpeg -y -i "${tempMp3}" -ar 44100 -ac 1 -c:a pcm_s16le "${outputWav}"`,
+  `ffmpeg -y -i "${tempMp3}" -af "silenceremove=start_periods=1:start_threshold=-45dB:detection=peak,loudnorm=I=-16:TP=-1.5:LRA=11" -ar 44100 -ac 1 -c:a pcm_s16le "${outputWav}"`,
   { stdio: "inherit" }
 );
 
@@ -49,4 +51,6 @@ if (fs.existsSync(tempMp3)) {
 }
 
 const stats = fs.statSync(outputWav);
-console.log(`تم توليد ${outputWav} بنجاح (${(stats.size / 1024 / 1024).toFixed(2)} MB)`);
+console.log(
+  `تم توليد ${outputWav} بنجاح (${(stats.size / 1024 / 1024).toFixed(2)} MB)`
+);
