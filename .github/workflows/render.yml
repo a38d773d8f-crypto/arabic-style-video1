@@ -28,11 +28,13 @@ jobs:
 
       - name: Generate speech.wav
         env:
-          TTS_ENGINE: edge
-          TTS_VOICE: ar-SA-MajedNeural
-          TTS_RATE: "+8%"
-          TTS_PITCH: "-2Hz"
-        run: node scripts/generate-speech.mjs
+          COQUI_TOS_AGREED: "1"
+          TTS_ENGINE: xtts
+          TTS_REF: public/najdi_ref.wav
+        run: |
+          ffmpeg -y -i public/najdi_ref.mp3 -ac 1 -ar 22050 -c:a pcm_s16le public/najdi_ref.wav
+          node scripts/generate-speech.mjs
+
 
 
       - name: Install dependencies
