@@ -32,8 +32,17 @@ jobs:
           TTS_ENGINE: xtts
           TTS_REF: public/najdi_ref.wav
         run: |
-          ffmpeg -y -i public/najdi_ref.mp3 -ac 1 -ar 22050 -c:a pcm_s16le public/najdi_ref.wav
+          if [ -f "public/najdi_ref.mp3" ]; then
+            SRC="public/najdi_ref.mp3"
+          elif [ -f "najdi_ref.mp3" ]; then
+            SRC="najdi_ref.mp3"
+          else
+            echo "Error: najdi_ref.mp3 not found in public/ or root"
+            exit 1
+          fi
+          ffmpeg -y -i "$SRC" -ac 1 -ar 22050 -c:a pcm_s16le public/najdi_ref.wav
           node scripts/generate-speech.mjs
+
 
 
 
