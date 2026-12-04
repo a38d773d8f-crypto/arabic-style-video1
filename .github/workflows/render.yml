@@ -52,30 +52,10 @@ jobs:
             mv public/najdi_ref_clean.wav public/najdi_ref.wav
           fi
           ls -lh public/najdi_ref.wav
-
-          cat << 'EOF' > /tmp/extract_narration.mjs
-          import fs from "node:fs";
-          const outPath = "public/_tts_text.txt";
-          const fallbackText =
-            "رجل قتل تسعة وتسعين نفسًا، فهل لتوبته باب؟ سأل عابدًا: هل لي من توبة؟ فقال العابد: لا، فقتله فأتمّ به المئة. ثم سأل عالمًا، فقال له: ومن يحول بينك وبين التوبة؟ اذهب إلى أرض أهلها صالحون. مشى الرجل في الطريق، فأدركه الموت في منتصفه، فاختصمت فيه ملائكة الرحمة وملائكة العذاب. فأُمروا أن يقيسوا المسافة، فوُجد أقرب إلى الأرض الطيبة بشبر، فغُفر له. كم كان بينه وبين الجنة؟";
-          let text = fallbackText;
-          if (fs.existsSync("src/episodeProps.ts")) {
-            const raw = fs.readFileSync("src/episodeProps.ts", "utf8");
-            const matches = [...raw.matchAll(/narration:\s*["'`]([\s\S]*?)["'`]/g)].map((m) =>
-              m[1].replace(/\s+/g, " ").trim()
-            );
-            if (matches.length > 0) {
-              text = matches.join(" ");
-            }
-          }
-          fs.writeFileSync(outPath, text, "utf8");
-          EOF
-
-          node /tmp/extract_narration.mjs
           node scripts/generate-speech.mjs
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install
 
       - name: Render video
         run: npx remotion render src/index.ts HikayaEpisode out/output.mp4 --codec h264
