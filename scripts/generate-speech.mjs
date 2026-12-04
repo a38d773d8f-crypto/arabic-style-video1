@@ -1,110 +1,185 @@
-import fs from "node:fs";
-import path from "node:path";
-import { execFileSync } from "node:child_process";
-
-const repoRoot = process.cwd();
-const propsPath = path.join(repoRoot, "src", "episodeProps.ts");
-const publicDir = path.join(repoRoot, "public");
-const tempMp3 = path.join(publicDir, "_tts_temp.mp3");
-const tempWav = path.join(publicDir, "_tts_temp.wav");
-const tempTxt = path.join(publicDir, "_tts_text.txt");
-const outputWav = path.join(publicDir, "speech.wav");
-
-if (!fs.existsSync(propsPath)) {
-  console.error("لم يتم العثور على src/episodeProps.ts");
-  process.exit(1);
+export interface EpisodeCue {
+  id: string;
+  startSec: number;
+  endSec: number;
+  durationInFrames: number;
+  text: string;
+  headline: string;
+  supportingText?: string;
+  highlightWords: string[];
+  visualTheme: "hook99" | "shock100" | "path" | "judgment" | "mercy";
+  showSourceNote?: boolean;
 }
 
-const rawTs = fs.readFileSync(propsPath, "utf8");
-const textMatches = [...rawTs.matchAll(/text:\s*"([^"]+)"/g)].map((m) =>
-  m[1].trim()
-);
-
-if (textMatches.length === 0) {
-  console.error("لم يتم العثور على أي نصوص داخل cues في src/episodeProps.ts");
-  process.exit(1);
+export interface EpisodeScene {
+  id: string;
+  headline: string;
+  supportingText?: string;
+  badgeText?: string;
+  narration: string;
+  durationInFrames: number;
+  highlightWords: string[];
+  visualTheme: "hook99" | "shock100" | "path" | "judgment" | "mercy";
+  showSourceNote?: boolean;
 }
 
-const fullScript = textMatches.join(" ").replace(/\s+/g, " ").trim();
-fs.mkdirSync(publicDir, { recursive: true });
-fs.writeFileSync(tempTxt, fullScript, "utf8");
-
-// xtts = صوت نجدي من مقطع مرجعي | edge = صوت ماجد
-const engine = process.env.TTS_ENGINE || "xtts";
-let sourceAudio;
-
-if (engine === "xtts") {
-  const ref = process.env.TTS_REF || path.join(publicDir, "najdi_ref.wav");
-  if (!fs.existsSync(ref)) {
-    console.error("ضع المقطع المرجعي في public/najdi_ref.wav");
-    process.exit(1);
-  }
-  execFileSync(
-    process.env.PYTHON || "python3",
-    [path.join(repoRoot, "scripts", "xtts_speak.py"), tempTxt, ref, tempWav],
-    { stdio: "inherit" }
-  );
-  sourceAudio = tempWav;
-} else {
-  const voice = process.env.TTS_VOICE || "ar-SA-MajedNeural";
-  const rate = process.env.TTS_RATE || "+12%";
-  const pitch = process.env.TTS_PITCH || "-2Hz";
-  execFileSync(
-    "edge-tts",
-    [
-      "--voice",
-      voice,
-      `--rate=${rate}`,
-      `--pitch=${pitch}`,
-      "--file",
-      tempTxt,
-      "--write-media",
-      tempMp3,
-    ],
-    { stdio: "inherit" }
-  );
-  sourceAudio = tempMp3;
+export interface HikayaEpisodeProps {
+  seriesTitle: string;
+  channelHandle: string;
+  episodeTitle: string;
+  ctaText: string;
+  sourceLabel: string;
+  audioSrc: string;
+  fps: number;
+  width: number;
+  height: number;
+  palette: {
+    primary: string;
+    accent: string;
+    background: string;
+    ink: string;
+  };
+  cues: EpisodeCue[];
+  scenes: EpisodeScene[];
 }
 
-execFileSync(
-  "ffmpeg",
-  [
-    "-y",
-    "-i",
-    sourceAudio,
-    "-af",
-    "silenceremove=start_periods=1:start_threshold=-45dB:detection=peak,loudnorm=I=-16:TP=-1.5:LRA=11",
-    "-ar",
-    "44100",
-    "-ac",
-    "1",
-    "-c:a",
-    "pcm_s16le",
-    outputWav,
-  ],
-  { stdio: "inherit" }
-);
+export const FPS = 30;
 
-for (const f of [tempMp3, tempWav, tempTxt]) {
-  if (fs.existsSync(f)) fs.unlinkSync(f);
-}
+export const cues: EpisodeCue[] = [
+  {
+    id: "cue-1",
+    startSec: 0,
+    endSec: 4,
+    durationInFrames: 120,
+    text: "رجل قتل تسعة وتسعين نفسًا، فهل لتوبته باب؟",
+    headline: "99 نفسًا… فهل لتوبته باب؟",
+    supportingText: "رجل قتل تسعة وتسعين نفسًا",
+    highlightWords: ["99", "توبته", "باب"],
+    visualTheme: "hook99",
+  },
+  {
+    id: "cue-2",
+    startSec: 4,
+    endSec: 13,
+    durationInFrames: 270,
+    text: "سأل عابدًا: هل لي من توبة؟ فقال العابد: لا، فقتله فأتمّ به المئة.",
+    headline: "فسأله: هل لي من توبة؟ فقال: لا… فقتله فأتمّ به المئة",
+    supportingText: "سأل عابدًا فأغلق الباب في وجهه",
+    highlightWords: ["لا", "المئة", "100"],
+    visualTheme: "shock100",
+  },
+  {
+    id: "cue-3",
+    startSec: 13,
+    endSec: 22,
+    durationInFrames: 270,
+    text: "ثم سأل عالمًا، فقال له: ومن يحول بينك وبين التوبة؟ اذهب إلى أرض أهلها صالحون.",
+    headline: "ومن يحول بينك وبين التوبة؟",
+    supportingText: "اذهب إلى أرض أهلها صالحون",
+    highlightWords: ["التوبة", "صالحون"],
+    visualTheme: "path",
+  },
+  {
+    id: "cue-4",
+    startSec: 22,
+    endSec: 32,
+    durationInFrames: 300,
+    text: "مشى الرجل في الطريق، فأدركه الموت في منتصفه، فاختصمت فيه ملائكة الرحمة وملائكة العذاب.",
+    headline: "أدركه الموت في منتصف الطريق",
+    supportingText: "فاختصمت فيه ملائكة الرحمة وملائكة العذاب",
+    highlightWords: ["الموت", "الرحمة", "العذاب"],
+    visualTheme: "judgment",
+  },
+  {
+    id: "cue-5",
+    startSec: 32,
+    endSec: 40,
+    durationInFrames: 240,
+    text: "فأُمروا أن يقيسوا المسافة، فوُجد أقرب إلى الأرض الطيبة بشبر، فغُفر له. كم كان بينه وبين الجنة؟",
+    headline: "أقرب إلى الأرض الطيبة بشبر… فغُفر له",
+    supportingText: "رحمة الله أوسع مما نظن",
+    highlightWords: ["شبر", "فغُفر له", "الجنة"],
+    visualTheme: "mercy",
+    showSourceNote: true,
+  },
+];
 
-const durationRaw = execFileSync(
-  "ffprobe",
-  [
-    "-v",
-    "error",
-    "-show_entries",
-    "format=duration",
-    "-of",
-    "default=noprint_wrappers=1:nokey=1",
-    outputWav,
-  ],
-  { encoding: "utf8" }
-).trim();
+export const scenes: EpisodeScene[] = [
+  {
+    id: "scene-1-hook",
+    badgeText: "المشهد 1",
+    headline: "99 نفسًا… فهل لتوبته باب؟",
+    supportingText: "رجل قتل تسعة وتسعين نفسًا",
+    narration: "رجل قتل تسعة وتسعين نفسًا، فهل لتوبته باب؟",
+    durationInFrames: 120,
+    highlightWords: ["99", "توبته", "باب"],
+    visualTheme: "hook99",
+  },
+  {
+    id: "scene-2-hundred",
+    badgeText: "المشهد 2",
+    headline: "فسأله: هل لي من توبة؟ فقال: لا… فقتله فأتمّ به المئة",
+    supportingText: "سأل عابدًا فأغلق الباب في وجهه",
+    narration:
+      "سأل عابدًا: هل لي من توبة؟ فقال العابد: لا، فقتله فأتمّ به المئة.",
+    durationInFrames: 270,
+    highlightWords: ["لا", "المئة", "100"],
+    visualTheme: "shock100",
+  },
+  {
+    id: "scene-3-scholar",
+    badgeText: "المشهد 3",
+    headline: "ومن يحول بينك وبين التوبة؟",
+    supportingText: "اذهب إلى أرض أهلها صالحون",
+    narration:
+      "ثم سأل عالمًا، فقال له: ومن يحول بينك وبين التوبة؟ اذهب إلى أرض أهلها صالحون.",
+    durationInFrames: 270,
+    highlightWords: ["التوبة", "صالحون"],
+    visualTheme: "path",
+  },
+  {
+    id: "scene-4-midway",
+    badgeText: "المشهد 4",
+    headline: "أدركه الموت في منتصف الطريق",
+    supportingText: "فاختصمت فيه ملائكة الرحمة وملائكة العذاب",
+    narration:
+      "مشى الرجل في الطريق، فأدركه الموت في منتصفه، فاختصمت فيه ملائكة الرحمة وملائكة العذاب.",
+    durationInFrames: 300,
+    highlightWords: ["الموت", "الرحمة", "العذاب"],
+    visualTheme: "judgment",
+  },
+  {
+    id: "scene-5-mercy",
+    badgeText: "المشهد 5",
+    headline: "أقرب إلى الأرض الطيبة بشبر… فغُفر له",
+    supportingText: "رحمة الله أوسع مما نظن",
+    narration:
+      "فأُمروا أن يقيسوا المسافة، فوُجد أقرب إلى الأرض الطيبة بشبر، فغُفر له. كم كان بينه وبين الجنة؟",
+    durationInFrames: 240,
+    highlightWords: ["شبر", "فغُفر له", "الجنة"],
+    visualTheme: "mercy",
+    showSourceNote: true,
+  },
+];
 
-const durationSec = Number(parseFloat(durationRaw).toFixed(2));
-const stats = fs.statSync(outputWav);
-console.log(
-  `تم توليد ${outputWav} بنجاح (${(stats.size / 1024 / 1024).toFixed(2)} MB) — المدة الفعلية: ${durationSec} ثانية`
-);
+export const episodeProps: HikayaEpisodeProps = {
+  seriesTitle: "حكايا الإيمان",
+  channelHandle: "@hikaya-aliman",
+  episodeTitle: "الرجل الذي قتل تسعة وتسعين نفسًا",
+  ctaText: "كم كان بينه وبين الجنة؟",
+  sourceLabel: "متفق عليه — رواه البخاري ومسلم",
+  audioSrc: "speech.wav",
+  fps: FPS,
+  width: 1080,
+  height: 1920,
+  palette: {
+    primary: "#4A2E1B",
+    accent: "#B87333",
+    background: "#F6EFE4",
+    ink: "#1C1510",
+  },
+  cues,
+  scenes,
+};
+
+export const TOTAL_DURATION_IN_FRAMES = 1200;
