@@ -32,16 +32,15 @@ jobs:
           TTS_ENGINE: xtts
           TTS_REF: public/najdi_ref.wav
         run: |
-          if [ -f "public/najdi_ref.mp3" ]; then
-            SRC="public/najdi_ref.mp3"
-          elif [ -f "najdi_ref.mp3" ]; then
-            SRC="najdi_ref.mp3"
-          else
-            echo "Error: najdi_ref.mp3 not found in public/ or root"
+          REF_SRC=$(find public . -maxdepth 2 -type f \( -iname "najdi_ref.*" -o -iname "*.mp3" -o -iname "*.wav" -o -iname "*.m4a" \) ! -path "./public/speech.wav" | head -n 1)
+          if [ -z "$REF_SRC" ]; then
+            echo "Error: No reference audio file found"
+            ls -la public/ || true
             exit 1
           fi
-          ffmpeg -y -i "$SRC" -ac 1 -ar 22050 -c:a pcm_s16le public/najdi_ref.wav
-          node scripts/generate-speech.mjs
+          echo "Using reference audio: $REF_SRC"
+          ffmpeg -y -i "$REF_SRC" -ac 1 -ar 22050 -c:a pcm_s16le public/najdi_ref.wav
+          node scripts/generate-speech.mjs  
 
 
 
