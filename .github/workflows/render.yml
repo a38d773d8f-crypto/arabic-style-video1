@@ -24,7 +24,8 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng libsndfile1 python3-pip
           python3 -m pip install --upgrade pip
-          python3 -m pip install --no-cache-dir TTS "transformers==4.41.2"
+          python3 -m pip install --no-cache-dir TTS "transformers==4.41.2" torchcodec
+
 
       - name: Generate speech.wav
         env:
