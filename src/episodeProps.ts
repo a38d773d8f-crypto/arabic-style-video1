@@ -25,13 +25,12 @@ export interface Cue {
 export interface HikayaProps {
   channel: string;
   audioFile: string;
-  audioFile: "speech.wav";
   cues: Cue[];
 }
 
 export const HikayaProps: HikayaProps = {
   channel: "@Hikaya-aliman",
-  
+  audioFile: "speech.wav",
   cues: [
     { start: 0.0, end: 6.0, mood: "dark", visual: "timer",
       text: "أسرع قرار خسر فيه صاحبه كان في ثلاث دقائق، لا خسارة مال ولا ضياع فرصة، بل خسارة راحة بال استمرت شهوراً.",
