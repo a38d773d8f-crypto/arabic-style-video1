@@ -58,7 +58,7 @@ jobs:
         run: npm install
 
       - name: Render video
-        run: npx remotion render src/index.ts HikayaEpisode out/output.mp4 --codec h264
+        run: npx remotion render src/index.ts HikayaAlImanStory out/output.mp4 --codec h264
 
       - name: Upload rendered video
         uses: actions/upload-artifact@v4
