@@ -1,4 +1,4 @@
-export const FPS = 30;
+export const FPS = 60;
 export const DURATION_SEC = 44.16;
 export const TOTAL_FRAMES = Math.ceil(DURATION_SEC * FPS); // 1325
 
