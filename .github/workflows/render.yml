@@ -16,15 +16,24 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install system tools & edge-tts
-        run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg python3-pip
-          pip install --break-system-packages edge-tts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
-      - name: Generate speech.wav from episodeProps
+      - name: Install system audio tools & TTS
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg espeak-ng libsndfile1 python3-pip
+          pip install --upgrade pip
+          pip install TTS edge-tts
+
+      - name: Generate speech.wav
         env:
-          TTS_VOICE: ar-SA-HamedNeural
-          TTS_RATE: "+0%"
+          COQUI_TOS_AGREED: "1"
+          TTS_ENGINE: xtts
+          TTS_REF: public/najdi_ref.wav
+          # لتجربة صوت ماجد مؤقتاً:
+          # TTS_ENGINE: edge
+          # TTS_VOICE: ar-SA-MajedNeural
         run: node scripts/generate-speech.mjs
 
       - name: Install dependencies
