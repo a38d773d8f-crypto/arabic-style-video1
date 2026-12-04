@@ -16,11 +16,18 @@ jobs:
         with:
           node-version: 20
 
-      - name: Convert speech.wav to audio.mp3 if present
+      - name: Prepare public audio files
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg
           mkdir -p public
+          if [ ! -f public/speech.wav ]; then
+            FOUND=$(find . -maxdepth 4 -name "speech.wav" -not -path "./node_modules/*" -not -path "./public/*" | head -n 1)
+            if [ -n "$FOUND" ]; then
+              cp "$FOUND" public/speech.wav
+            fi
+          fi
           if [ -f public/speech.wav ]; then
+            ls -lh public/speech.wav
             ffmpeg -y -i public/speech.wav -b:a 192k public/audio.mp3
           fi
 
@@ -28,7 +35,7 @@ jobs:
         run: npm install
 
       - name: Render video
-        run: npx remotion render HikayaAlImanStory out/hikaya-shorts.mp4 --log=error
+        run: npx remotion render HikayaAlImanStory out/hikaya-shorts.mp4 --public-dir public --log=error
 
       - uses: actions/upload-artifact@v4
         with:
