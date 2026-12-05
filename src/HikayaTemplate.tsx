@@ -1,8 +1,11 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AbsoluteFill,
   Audio,
   Sequence,
+  cancelRender,
+  continueRender,
+  delayRender,
   interpolate,
   spring,
   staticFile,
@@ -18,6 +21,20 @@ import {
 const FONT_CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@500;700;800;900&family=Tajawal:wght@500;700;800&display=swap');
 `;
+
+interface CueTimingItem {
+  index: number;
+  startFrame: number;
+  endFrame: number;
+  durationInFrames: number;
+}
+
+interface SpeechTimingData {
+  durationSec: number;
+  fps: number;
+  totalFrames: number;
+  cuesTiming: CueTimingItem[];
+}
 
 const stripArabicDiacritics = (input: string) =>
   input.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, "");
@@ -263,6 +280,7 @@ const SceneView: React.FC<{
   sourceLabel: string;
   sceneIndex: number;
   totalScenes: number;
+  actualDurationSec?: number;
 }> = ({
   scene,
   palette,
@@ -272,6 +290,7 @@ const SceneView: React.FC<{
   sourceLabel,
   sceneIndex,
   totalScenes,
+  actualDurationSec,
 }) => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
@@ -281,8 +300,7 @@ const SceneView: React.FC<{
     extrapolateRight: "clamp",
   });
 
-  // انتقال ناعم من بداية المشهد بدلاً من اختفاء مفاجئ يظهر خلفه وميض فاتح
-  const fadeIn = interpolate(frame, [0, 6], [0.75, 1], {
+  const fadeIn = interpolate(frame, [0, 6], [0.78, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
@@ -306,7 +324,8 @@ const SceneView: React.FC<{
   );
 
   const cleanSupporting = useMemo(
-    () => (scene.supportingText ? stripArabicDiacritics(scene.supportingText) : ""),
+    () =>
+      scene.supportingText ? stripArabicDiacritics(scene.supportingText) : "",
     [scene.supportingText]
   );
 
@@ -321,14 +340,16 @@ const SceneView: React.FC<{
     [cleanNarration]
   );
 
+  // ربط توقيت الكلمات بمدة الصوت الفعلية للمشهد إن توفرت من speech-timing.json
   const wordTimings = useMemo(() => {
-    const paceFrames = Math.round((words.length / 2.85) * fps);
+    const spokenFramesFromAudio =
+      typeof actualDurationSec === "number" && actualDurationSec > 0
+        ? Math.round(actualDurationSec * fps)
+        : Math.round((words.length / 2.85) * fps);
+
     const targetSpan = Math.max(
       24,
-      Math.min(
-        durationInFrames - 8,
-        Math.max(paceFrames, Math.round(durationInFrames * 0.88))
-      )
+      Math.min(durationInFrames - 6, spokenFramesFromAudio)
     );
 
     const weights = words.map((w) => {
@@ -341,7 +362,7 @@ const SceneView: React.FC<{
     return words.map((word, idx) => {
       const startFrame = Math.round((cursor / totalWeight) * targetSpan);
       const spanFrames = Math.max(
-        6,
+        5,
         Math.round((weights[idx] / totalWeight) * targetSpan)
       );
       cursor += weights[idx];
@@ -351,7 +372,7 @@ const SceneView: React.FC<{
         endFrame: Math.min(durationInFrames, startFrame + spanFrames),
       };
     });
-  }, [words, durationInFrames, fps]);
+  }, [words, durationInFrames, fps, actualDurationSec]);
 
   const activeIndex = useMemo(() => {
     for (let i = wordTimings.length - 1; i >= 0; i--) {
@@ -703,6 +724,49 @@ const SceneView: React.FC<{
 
 export const HikayaTemplate: React.FC<HikayaEpisodeProps> = (props) => {
   const data = props?.scenes?.length ? props : episodeProps;
+  const [timing, setTiming] = useState<SpeechTimingData | null>(null);
+  const [handle] = useState(() => delayRender("Load speech timing JSON"));
+
+  useEffect(() => {
+    let active = true;
+    fetch(staticFile("speech-timing.json"))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (active && json && typeof json.durationSec === "number") {
+          setTiming(json);
+        }
+        continueRender(handle);
+      })
+      .catch(() => {
+        continueRender(handle);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [handle]);
+
+  const sceneDurations = useMemo(() => {
+    const baseSum =
+      data.scenes.reduce((acc, s) => acc + s.durationInFrames, 0) || 1050;
+    if (!timing || !timing.durationSec || timing.durationSec <= 0) {
+      return data.scenes.map((s) => ({
+        durationInFrames: s.durationInFrames,
+        actualSec: s.durationInFrames / (data.fps || 30),
+      }));
+    }
+
+    const totalAudioFrames = Math.ceil(timing.durationSec * (data.fps || 30)) + 15;
+    const scale = totalAudioFrames / baseSum;
+
+    return data.scenes.map((s) => {
+      const scaledFrames = Math.max(30, Math.round(s.durationInFrames * scale));
+      return {
+        durationInFrames: scaledFrames,
+        actualSec: scaledFrames / (data.fps || 30),
+      };
+    });
+  }, [data.scenes, data.fps, timing]);
 
   let runningFrame = 0;
 
@@ -712,13 +776,17 @@ export const HikayaTemplate: React.FC<HikayaEpisodeProps> = (props) => {
 
       {data.scenes.map((scene, index) => {
         const fromFrame = runningFrame;
-        runningFrame += scene.durationInFrames;
+        const itemTiming = sceneDurations[index] || {
+          durationInFrames: scene.durationInFrames,
+          actualSec: scene.durationInFrames / (data.fps || 30),
+        };
+        runningFrame += itemTiming.durationInFrames;
 
         return (
           <Sequence
             key={scene.id}
             from={fromFrame}
-            durationInFrames={scene.durationInFrames}
+            durationInFrames={itemTiming.durationInFrames}
             name={scene.id}
           >
             <SceneView
@@ -730,6 +798,7 @@ export const HikayaTemplate: React.FC<HikayaEpisodeProps> = (props) => {
               sourceLabel={data.sourceLabel}
               sceneIndex={index}
               totalScenes={data.scenes.length}
+              actualDurationSec={itemTiming.actualSec}
             />
           </Sequence>
         );
