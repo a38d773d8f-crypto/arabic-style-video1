@@ -114,15 +114,19 @@ function buildSeoPackage(rawText) {
 }
 
 async function getAccessToken(clientId, clientSecret, refreshToken) {
+  const params = new URLSearchParams({
+    client_id: clientId,
+    refresh_token: refreshToken,
+    grant_type: "refresh_token",
+  });
+  if (clientSecret) {
+    params.set("client_secret", clientSecret);
+  }
+
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
-      refresh_token: refreshToken,
-      grant_type: "refresh_token",
-    }),
+    body: params,
   });
 
   if (!res.ok) {
@@ -260,48 +264,10 @@ async function main() {
   const clientSecret = (process.env.YT_CLIENT_SECRET || "").trim();
   const refreshToken = (process.env.YT_REFRESH_TOKEN || "").trim();
 
-  if (!clientId || !clientSecret || !refreshToken) {
-    const stagedResult = {
-      reportedAt: new Date().toISOString(),
-      status: "staged_private_ready_for_secrets",
-      privacyStatus: "private",
-      title: seo.title,
-      description: seo.description,
-      tags: seo.tags,
-      thumbnailPath: thumbPath ? path.basename(thumbPath) : null,
-      videoSizeMB: Number((videoBuffer.length / 1024 / 1024).toFixed(2)),
-      note: "تم تجهيز العنوان والوصف والهشتاغات والكلمات المفتاحية وصورة الغلاف؛ أضف YT_CLIENT_ID و YT_CLIENT_SECRET و YT_REFRESH_TOKEN في GitHub Secrets لرفعه خاصاً تلقائياً.",
-    };
-
-    fs.writeFileSync(
-      publishResultPath,
-      JSON.stringify(stagedResult, null, 2),
-      "utf8"
+  if (!clientId || !refreshToken) {
+    throw new Error(
+      "مفاتيح الرفع ناقصة: يجب ضبط YT_CLIENT_ID و YT_REFRESH_TOKEN في GitHub Secrets."
     );
-    fs.writeFileSync(
-      publisherNoticePath,
-      JSON.stringify(
-        {
-          from: "الناشر",
-          to: "المدير التنفيذي",
-          completed: true,
-          privacyStatus: "private",
-          videoId: "",
-          watchUrl: "",
-          title: seo.title,
-          thumbnailStatus: stagedResult.thumbnailPath || "غير متوفرة",
-          message:
-            "تم تجهيز حزمة النشر الكاملة (العنوان، الوصف، الهشتاغات، الكلمات المفتاحية، والغلاف) بانتظار مفاتيح YouTube OAuth لإتمام الرفع الخاص.",
-        },
-        null,
-        2
-      ),
-      "utf8"
-    );
-    console.log(
-      "ℹ️ تم تجهيز حزمة النشر الكاملة في out/publish-result.json وإبلاغ المدير التنفيذي."
-    );
-    return;
   }
 
   console.log(`📤 جاري رفع الفيديو بشكل خاص (Private): ${seo.title}`);
@@ -315,8 +281,12 @@ async function main() {
   });
 
   const videoId = ytVideo?.id || "";
-  const watchUrl = videoId ? `https://www.youtube.com/watch?v=${videoId}` : "";
-  const shortsUrl = videoId ? `https://youtube.com/shorts/${videoId}` : "";
+  if (!videoId) {
+    throw new Error("تم إرسال الرفع لكن لم يرجع يوتيوب معرّف الفيديو (videoId).");
+  }
+
+  const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const shortsUrl = `https://youtube.com/shorts/${videoId}`;
 
   const thumbResult = await uploadThumbnail({
     accessToken,
@@ -372,7 +342,8 @@ async function main() {
   }
 
   console.log("✅ [الناشر] تم الرفع الخاص وإبلاغ المدير التنفيذي بنجاح.");
-  if (shortsUrl) console.log(`🔗 رابط المراجعة الخاص: ${shortsUrl}`);
+  console.log(`🆔 معرّف الفيديو (Video ID): ${videoId}`);
+  console.log(`🔗 رابط المراجعة الخاص: ${shortsUrl}`);
 }
 
 main().catch((err) => {
