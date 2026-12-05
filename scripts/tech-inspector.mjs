@@ -322,4 +322,18 @@ export async function createUserOfficeAndHandover(issueText) {
 
 const mode = process.argv[2] || "heal";
 if (mode === "heal") {
-  const res =
+  const res = healMediaAssets();
+  console.log(JSON.stringify(res, null, 2));
+} else if (mode === "check-key") {
+  verifyGeminiKey().then((res) => {
+    console.log(JSON.stringify(res, null, 2));
+  });
+} else if (mode === "diagnose") {
+  const errArg = process.argv.slice(3).join(" ");
+  diagnoseWithGemini(errArg).then((res) => {
+    console.log(res.diagnosis);
+  });
+} else if (mode === "office") {
+  const issueArg = process.argv.slice(3).join(" ");
+  createUserOfficeAndHandover(issueArg);
+}
