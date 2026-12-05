@@ -82,8 +82,8 @@ export const cues: EpisodeCue[] = [
   {
     id: "cue-4",
     startSec: 25,
-    endSec: 32,
-    durationInFrames: 210,
+    endSec: 35,
+    durationInFrames: 300,
     text: "فَنَجَّاهُ اللَّهُ. وَمَنْ ضَاقَتْ بِهِ الدُّنْيَا فَلْيَقُلْهَا. اُكْتُبِ الْحَمْدُ لِلَّهِ إِنْ أَرَاحَ هَذَا قَلْبَكَ.",
     headline: "فنجّاه الله.. اكتب الحمد لله",
     supportingText: "ومن ضاقت به الدنيا فليقلها",
@@ -129,7 +129,7 @@ export const scenes: EpisodeScene[] = [
     supportingText: "ومن ضاقت به الدنيا فليقلها",
     narration:
       "فَنَجَّاهُ اللَّهُ. وَمَنْ ضَاقَتْ بِهِ الدُّنْيَا فَلْيَقُلْهَا. اُكْتُبِ الْحَمْدُ لِلَّهِ إِنْ أَرَاحَ هَذَا قَلْبَكَ.",
-    durationInFrames: 210,
+    durationInFrames: 300,
     highlightWords: ["فنجّاه الله", "الحمد لله", "قلب"],
     visualTheme: "mercy",
     showSourceNote: true,
@@ -156,4 +156,4 @@ export const episodeProps: HikayaEpisodeProps = {
   scenes,
 };
 
-export const TOTAL_DURATION_IN_FRAMES = 960;
+export const TOTAL_DURATION_IN_FRAMES = 1050;
