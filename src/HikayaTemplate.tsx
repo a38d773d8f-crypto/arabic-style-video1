@@ -56,7 +56,7 @@ const SceneRectangleIllustration: React.FC<{
         overflow: "hidden",
         border: `2px solid ${palette.accent}66`,
         background: isMercy
-          ? "linear-gradient(180deg, #FFF8E6 0%, #F2D18B 52%, #C98F2E 100%)"
+          ? "linear-gradient(180deg, #EBD3A2 0%, #D4A44C 55%, #9A6B1E 100%)"
           : theme === "shock100"
           ? "linear-gradient(180deg, #050912 0%, #0D1B2E 55%, #04070E 100%)"
           : theme === "path"
@@ -67,7 +67,6 @@ const SceneRectangleIllustration: React.FC<{
           : "0 18px 42px rgba(28, 21, 16, 0.16)",
       }}
     >
-      {/* رسم SVG ثنائي الأبعاد يتغير شكله وتفاصيله حسب كل مشهد */}
       <svg
         viewBox="0 0 820 360"
         width="820"
@@ -80,21 +79,26 @@ const SceneRectangleIllustration: React.FC<{
         }}
       >
         <defs>
-          <radialGradient id={`glow-${sceneIndex}`} cx="50%" cy="32%" r="55%">
+          <radialGradient id={`glow-${sceneIndex}`} cx="50%" cy="34%" r="55%">
             <stop
               offset="0%"
-              stopColor={isMercy ? "#FFF7CC" : "#E0A938"}
-              stopOpacity={isMercy ? "0.9" : "0.35"}
+              stopColor={isMercy ? "#F7D37A" : "#E0A938"}
+              stopOpacity={isMercy ? "0.65" : "0.35"}
             />
             <stop offset="100%" stopColor="#E0A938" stopOpacity="0" />
           </radialGradient>
         </defs>
 
-        <rect x="0" y="0" width="820" height="360" fill={`url(#glow-${sceneIndex})`} />
+        <rect
+          x="0"
+          y="0"
+          width="820"
+          height="360"
+          fill={`url(#glow-${sceneIndex})`}
+        />
 
         {theme === "hook99" && (
           <g transform={`translate(${drift * 18}, ${floatY * 0.5})`}>
-            {/* صخرة وأفق بحري ضيق */}
             <path
               d="M 480 250 L 660 175 L 770 210 L 820 360 L 450 360 Z"
               fill="#1E2D46"
@@ -102,7 +106,6 @@ const SceneRectangleIllustration: React.FC<{
               strokeOpacity="0.35"
               strokeWidth="2"
             />
-            {/* قوس أفق ضيق */}
             <path
               d="M 60 190 Q 410 120 760 190"
               fill="none"
@@ -111,7 +114,6 @@ const SceneRectangleIllustration: React.FC<{
               strokeWidth="3"
               strokeDasharray="10 10"
             />
-            {/* أمواج متحركة */}
             <path
               d="M -40 245 Q 160 215 360 245 T 760 245 T 920 245 L 920 360 L -40 360 Z"
               fill="#091322"
@@ -122,7 +124,6 @@ const SceneRectangleIllustration: React.FC<{
 
         {theme === "shock100" && (
           <g transform={`translate(${drift * 22}, ${floatY * 0.6})`}>
-            {/* 3 طبقات ظلمة متراكبة */}
             <ellipse
               cx="410"
               cy="195"
@@ -143,7 +144,6 @@ const SceneRectangleIllustration: React.FC<{
               strokeOpacity="0.32"
               strokeWidth="2"
             />
-            {/* شكل 2D مبسط للحوت في العمق */}
             <path
               d="M 250 205 Q 370 145 505 185 L 575 155 L 555 205 L 575 255 L 505 225 Q 370 265 250 205 Z"
               fill="#132642"
@@ -157,7 +157,6 @@ const SceneRectangleIllustration: React.FC<{
 
         {theme === "path" && (
           <g transform={`translate(${drift * 16}, ${floatY * 0.5})`}>
-            {/* حلقات نداء صاعدة نحو نور خافت */}
             <circle
               cx="410"
               cy="185"
@@ -176,45 +175,49 @@ const SceneRectangleIllustration: React.FC<{
               strokeOpacity="0.6"
               strokeWidth="2.5"
             />
-            <circle cx="410" cy="185" r="24" fill="#E0A938" fillOpacity="0.9" />
+            <circle
+              cx="410"
+              cy="185"
+              r="24"
+              fill="#E0A938"
+              fillOpacity="0.9"
+            />
           </g>
         )}
 
         {theme === "mercy" && (
           <g transform={`translate(${drift * 14}, ${floatY * 0.4})`}>
-            {/* شمس الفرج وأشعة النور */}
-            <circle cx="410" cy="135" r="62" fill="#FFF4BF" />
+            <circle cx="410" cy="135" r="58" fill="#E9B84A" />
             <circle
               cx="410"
               cy="135"
-              r={84 + Math.sin(frame * 0.1) * 8}
+              r={80 + Math.sin(frame * 0.1) * 6}
               fill="none"
-              stroke="#FFF8D6"
-              strokeOpacity="0.55"
-              strokeWidth="3"
+              stroke="#F3CE76"
+              strokeOpacity="0.45"
+              strokeWidth="2.5"
             />
             {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
               <line
                 key={deg}
                 x1="410"
                 y1="135"
-                x2={410 + Math.cos((deg * Math.PI) / 180) * 145}
-                y2={135 + Math.sin((deg * Math.PI) / 180) * 145}
-                stroke="#FFF7CC"
-                strokeOpacity="0.35"
-                strokeWidth="3"
+                x2={410 + Math.cos((deg * Math.PI) / 180) * 140}
+                y2={135 + Math.sin((deg * Math.PI) / 180) * 140}
+                stroke="#F3CE76"
+                strokeOpacity="0.28"
+                strokeWidth="2.5"
               />
             ))}
             <path
               d="M -40 265 Q 180 235 410 265 T 880 265 L 880 360 L -40 360 Z"
               fill="#28466E"
-              fillOpacity="0.25"
+              fillOpacity="0.28"
             />
           </g>
         )}
       </svg>
 
-      {/* شارة وصفية داخل المستطيل */}
       <div
         style={{
           position: "absolute",
@@ -278,15 +281,11 @@ const SceneView: React.FC<{
     extrapolateRight: "clamp",
   });
 
-  const fadeOut = interpolate(
-    frame,
-    [Math.max(0, durationInFrames - 8), durationInFrames],
-    [1, 0],
-    {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-    }
-  );
+  // انتقال ناعم من بداية المشهد بدلاً من اختفاء مفاجئ يظهر خلفه وميض فاتح
+  const fadeIn = interpolate(frame, [0, 6], [0.75, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
 
   const camZoom = interpolate(progress, [0, 1], [1.0, 1.06], {
     extrapolateLeft: "clamp",
@@ -322,12 +321,14 @@ const SceneView: React.FC<{
     [cleanNarration]
   );
 
-  // إبطاء وتيرة الكلمات لتتناسب أكثر مع سرعة الصوت (~2.85 كلمة بالثانية) وتوزيعها على مدة المشهد
   const wordTimings = useMemo(() => {
     const paceFrames = Math.round((words.length / 2.85) * fps);
     const targetSpan = Math.max(
       24,
-      Math.min(durationInFrames - 8, Math.max(paceFrames, Math.round(durationInFrames * 0.88)))
+      Math.min(
+        durationInFrames - 8,
+        Math.max(paceFrames, Math.round(durationInFrames * 0.88))
+      )
     );
 
     const weights = words.map((w) => {
@@ -412,8 +413,8 @@ const SceneView: React.FC<{
     scene.visualTheme === "shock100" ||
     scene.visualTheme === "path";
 
-  const surfaceBg = isDarkEmphasis ? palette.ink : palette.background;
-  const primaryTextColor = isDarkEmphasis ? palette.background : palette.ink;
+  const surfaceBg = isDarkEmphasis ? "#0B111C" : "#E8DEC8";
+  const primaryTextColor = isDarkEmphasis ? "#F6EFE4" : "#151922";
   const secondaryTextColor = isDarkEmphasis ? "#E5D8C5" : palette.primary;
   const isLastScene = sceneIndex === totalScenes - 1;
 
@@ -424,7 +425,7 @@ const SceneView: React.FC<{
         backgroundColor: surfaceBg,
         fontFamily: "'Cairo', 'Tajawal', sans-serif",
         overflow: "hidden",
-        opacity: fadeOut,
+        opacity: fadeIn,
       }}
     >
       <style>{FONT_CSS}</style>
@@ -445,7 +446,7 @@ const SceneView: React.FC<{
             right: "-18%",
             background: isDarkEmphasis
               ? `radial-gradient(circle, ${palette.accent}35 0%, transparent 72%)`
-              : `radial-gradient(circle, ${palette.accent}26 0%, transparent 72%)`,
+              : `radial-gradient(circle, ${palette.accent}24 0%, transparent 72%)`,
             filter: "blur(20px)",
           }}
         />
@@ -459,7 +460,7 @@ const SceneView: React.FC<{
             left: "-20%",
             background: isDarkEmphasis
               ? `radial-gradient(circle, ${palette.primary}66 0%, transparent 72%)`
-              : `radial-gradient(circle, ${palette.primary}20 0%, transparent 72%)`,
+              : `radial-gradient(circle, ${palette.primary}1c 0%, transparent 72%)`,
             filter: "blur(24px)",
           }}
         />
@@ -706,7 +707,7 @@ export const HikayaTemplate: React.FC<HikayaEpisodeProps> = (props) => {
   let runningFrame = 0;
 
   return (
-    <AbsoluteFill style={{ backgroundColor: data.palette.background }}>
+    <AbsoluteFill style={{ backgroundColor: "#0B111C" }}>
       {data.audioSrc && <Audio src={staticFile(data.audioSrc)} />}
 
       {data.scenes.map((scene, index) => {
