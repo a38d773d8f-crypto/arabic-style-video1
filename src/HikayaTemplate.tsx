@@ -19,6 +19,91 @@ const FONT_CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@500;700;800;900&family=Tajawal:wght@500;700;800&display=swap');
 `;
 
+const SceneVisualMotif: React.FC<{
+  theme: EpisodeScene["visualTheme"];
+  palette: HikayaEpisodeProps["palette"];
+  isDark: boolean;
+  drift: number;
+  frame: number;
+}> = ({ theme, palette, isDark, drift, frame }) => {
+  const waveShift = interpolate(drift, [0, 1], [-40, 40], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+
+  const pulseScale = 1 + Math.sin(frame * 0.08) * 0.04;
+  const lightOpacity =
+    theme === "mercy"
+      ? interpolate(drift, [0, 1], [0.22, 0.55], {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+        })
+      : isDark
+      ? 0.16
+      : 0.25;
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: 255,
+        left: "50%",
+        transform: `translateX(-50%) scale(${pulseScale})`,
+        width: 360,
+        height: 240,
+        borderRadius: 36,
+        overflow: "hidden",
+        border: `1.5px solid ${palette.accent}55`,
+        background: isDark
+          ? "linear-gradient(180deg, rgba(16, 24, 38, 0.85) 0%, rgba(10, 14, 22, 0.95) 100%)"
+          : "linear-gradient(180deg, rgba(255, 250, 240, 0.85) 0%, rgba(224, 169, 56, 0.14) 100%)",
+        boxShadow: `0 18px 45px rgba(0, 0, 0, ${isDark ? 0.35 : 0.1})`,
+      }}
+    >
+      {/* شعاع نور علوي متحرك */}
+      <div
+        style={{
+          position: "absolute",
+          top: -60,
+          left: "50%",
+          width: 240,
+          height: 240,
+          borderRadius: "50%",
+          transform: `translateX(calc(-50% + ${waveShift * 0.6}px))`,
+          background: `radial-gradient(circle, ${palette.accent}${
+            theme === "mercy" ? "88" : "44"
+          } 0%, rgba(0,0,0,0) 72%)`,
+          opacity: lightOpacity + 0.35,
+        }}
+      />
+
+      {/* طبقات أمواج وخطوط أفقية تمنح كل مشهد حركة مختلفة */}
+      {[0, 1, 2].map((layer) => {
+        const topOffset = 115 + layer * 36;
+        const direction = layer % 2 === 0 ? 1 : -1;
+        return (
+          <div
+            key={layer}
+            style={{
+              position: "absolute",
+              top: topOffset,
+              left: -60,
+              right: -60,
+              height: 48,
+              borderRadius: "100% 100% 0 0",
+              transform: `translateX(${waveShift * direction * (0.5 + layer * 0.25)}px)`,
+              backgroundColor: isDark
+                ? `rgba(224, 169, 56, ${0.08 + layer * 0.05})`
+                : `rgba(30, 58, 95, ${0.07 + layer * 0.04})`,
+              borderTop: `1px solid ${palette.accent}33`,
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+};
+
 const SceneView: React.FC<{
   scene: EpisodeScene;
   palette: HikayaEpisodeProps["palette"];
@@ -62,23 +147,32 @@ const SceneView: React.FC<{
     }
   );
 
-  const headlineTranslateY = interpolate(enterProgress, [0, 1], [36, 0]);
-  const cameraScale = interpolate(continuousDrift, [0, 1], [1, 1.045]);
-  const glowShiftX = interpolate(continuousDrift, [0, 1], [-28, 28]);
-  const glowShiftY = interpolate(continuousDrift, [0, 1], [22, -22]);
+  const headlineTranslateY = interpolate(enterProgress, [0, 1], [34, 0]);
+  const cameraScale = interpolate(continuousDrift, [0, 1], [1, 1.04], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const glowShiftX = interpolate(continuousDrift, [0, 1], [-26, 26], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const glowShiftY = interpolate(continuousDrift, [0, 1], [20, -20], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
 
   const words = useMemo(() => {
     return scene.headline.split(/\s+/).filter(Boolean);
   }, [scene.headline]);
 
   const isDarkEmphasis =
-    scene.visualTheme === "hook99" || scene.visualTheme === "shock100";
+    scene.visualTheme === "hook99" ||
+    scene.visualTheme === "shock100" ||
+    scene.visualTheme === "path";
 
   const surfaceBg = isDarkEmphasis ? palette.ink : palette.background;
   const primaryTextColor = isDarkEmphasis ? palette.background : palette.ink;
-  const secondaryTextColor = isDarkEmphasis
-    ? "#E5D8C5"
-    : palette.primary;
+  const secondaryTextColor = isDarkEmphasis ? "#E5D8C5" : palette.primary;
 
   const isLastScene = sceneIndex === totalScenes - 1;
 
@@ -132,45 +226,13 @@ const SceneView: React.FC<{
           }}
         />
 
-        {/* ظل رمزي هادئ يعبّر عن المشهد دون تجسيد وجوه */}
-        <div
-          style={{
-            position: "absolute",
-            top: 290,
-            left: "50%",
-            transform: `translateX(calc(-50% + ${glowShiftX * 0.45}px))`,
-            width: 310,
-            height: 310,
-            borderRadius: "50%",
-            border: `2px solid ${palette.accent}44`,
-            background: isDarkEmphasis
-              ? "linear-gradient(180deg, rgba(184,115,51,0.18) 0%, rgba(28,21,16,0.05) 100%)"
-              : "linear-gradient(180deg, rgba(74,46,27,0.10) 0%, rgba(184,115,51,0.06) 100%)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <span
-            style={{
-              fontFamily: "'Cairo', sans-serif",
-              fontWeight: 900,
-              fontSize: scene.visualTheme === "hook99" || scene.visualTheme === "shock100" ? 112 : 52,
-              color: palette.accent,
-              letterSpacing: 1,
-            }}
-          >
-            {scene.visualTheme === "hook99"
-              ? "99"
-              : scene.visualTheme === "shock100"
-              ? "100"
-              : scene.visualTheme === "path"
-              ? "التوبة"
-              : scene.visualTheme === "judgment"
-              ? "الرحمة"
-              : "شبر"}
-          </span>
-        </div>
+        <SceneVisualMotif
+          theme={scene.visualTheme}
+          palette={palette}
+          isDark={isDarkEmphasis}
+          drift={continuousDrift}
+          frame={frame}
+        />
       </AbsoluteFill>
 
       {/* الإطار العلوي: اسم السلسلة والمعرّف المعزول */}
@@ -253,22 +315,6 @@ const SceneView: React.FC<{
           transform: `translateY(${headlineTranslateY}px)`,
         }}
       >
-        {scene.badgeText && (
-          <div
-            style={{
-              marginBottom: 24,
-              padding: "6px 20px",
-              borderRadius: 12,
-              backgroundColor: palette.accent,
-              color: palette.background,
-              fontSize: 24,
-              fontWeight: 800,
-            }}
-          >
-            {scene.badgeText}
-          </div>
-        )}
-
         {/* العنوان الرئيسي كلمة بكلمة مع إبراز الكلمات المفتاحية */}
         <div
           style={{
