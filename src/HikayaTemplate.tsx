@@ -30,32 +30,21 @@ const SceneRectangleIllustration: React.FC<{
   frame: number;
   sceneIndex: number;
 }> = ({ theme, palette, isDark, progress, frame, sceneIndex }) => {
-  const waveShift = interpolate(progress, [0, 1], [-55, 55], {
+  const drift = interpolate(progress, [0, 1], [-1, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
-  const rayOpacity =
-    theme === "mercy"
-      ? interpolate(progress, [0, 1], [0.25, 0.9], {
-          extrapolateLeft: "clamp",
-          extrapolateRight: "clamp",
-        })
-      : interpolate(progress, [0, 1], [0.12, 0.35], {
-          extrapolateLeft: "clamp",
-          extrapolateRight: "clamp",
-        });
-  const floatY = Math.sin(frame * 0.09 + sceneIndex) * 10;
+  const floatY = Math.sin(frame * 0.08 + sceneIndex) * 8;
+  const isMercy = theme === "mercy";
 
   const badgeLabel =
     theme === "hook99"
       ? "لحظة ضيق"
       : theme === "shock100"
-      ? "ظلمات متراكبة"
+      ? "ثلاث ظلمات"
       : theme === "path"
-      ? "نداء القلب"
+      ? "نداء الدعاء"
       : "نور الفرج";
-
-  const isMercy = theme === "mercy";
 
   return (
     <div
@@ -67,74 +56,165 @@ const SceneRectangleIllustration: React.FC<{
         overflow: "hidden",
         border: `2px solid ${palette.accent}66`,
         background: isMercy
-          ? "linear-gradient(180deg, #FFF7E2 0%, #ECC983 55%, #C68E32 100%)"
-          : isDark
-          ? "linear-gradient(180deg, #09111E 0%, #11223A 55%, #060B14 100%)"
-          : "linear-gradient(180deg, #F7F0E4 0%, #E3CFAF 100%)",
+          ? "linear-gradient(180deg, #FFF8E6 0%, #F2D18B 52%, #C98F2E 100%)"
+          : theme === "shock100"
+          ? "linear-gradient(180deg, #050912 0%, #0D1B2E 55%, #04070E 100%)"
+          : theme === "path"
+          ? "linear-gradient(180deg, #0A1322 0%, #162844 60%, #0B1424 100%)"
+          : "linear-gradient(180deg, #0B1526 0%, #172B47 58%, #09111E 100%)",
         boxShadow: isDark
-          ? "0 22px 54px rgba(0, 0, 0, 0.45)"
-          : "0 18px 42px rgba(28, 21, 16, 0.14)",
+          ? "0 22px 54px rgba(0, 0, 0, 0.48)"
+          : "0 18px 42px rgba(28, 21, 16, 0.16)",
       }}
     >
-      {/* شعاع نور أو ظلمة متدرجة */}
-      <div
+      {/* رسم SVG ثنائي الأبعاد يتغير شكله وتفاصيله حسب كل مشهد */}
+      <svg
+        viewBox="0 0 820 360"
+        width="820"
+        height="360"
         style={{
           position: "absolute",
           inset: 0,
-          background: isMercy
-            ? `radial-gradient(circle at ${50 + waveShift * 0.2}% 22%, rgba(255, 250, 220, ${rayOpacity}), rgba(224, 169, 56, 0.12) 70%, transparent 100%)`
-            : `radial-gradient(circle at ${50 + waveShift * 0.25}% 24%, rgba(224, 169, 56, ${rayOpacity}), rgba(4, 9, 18, 0.72) 74%)`,
+          width: "100%",
+          height: "100%",
         }}
-      />
+      >
+        <defs>
+          <radialGradient id={`glow-${sceneIndex}`} cx="50%" cy="32%" r="55%">
+            <stop
+              offset="0%"
+              stopColor={isMercy ? "#FFF7CC" : "#E0A938"}
+              stopOpacity={isMercy ? "0.9" : "0.35"}
+            />
+            <stop offset="100%" stopColor="#E0A938" stopOpacity="0" />
+          </radialGradient>
+        </defs>
 
-      {/* جرم سماوي / ضوء أمل متحرك */}
-      <div
-        style={{
-          position: "absolute",
-          top: isMercy ? 44 : 62 + sceneIndex * 10,
-          left: "50%",
-          width: isMercy ? 116 : 74,
-          height: isMercy ? 116 : 74,
-          borderRadius: "50%",
-          transform: `translate3d(calc(-50% + ${waveShift * 0.45}px), ${floatY}px, 0)`,
-          background: isMercy
-            ? "radial-gradient(circle, #FFFDF2 0%, #F7C948 65%, rgba(247,201,72,0) 100%)"
-            : "radial-gradient(circle, rgba(224,169,56,0.55) 0%, rgba(224,169,56,0) 75%)",
-          boxShadow: isMercy ? "0 0 42px rgba(255, 224, 102, 0.85)" : "none",
-        }}
-      />
+        <rect x="0" y="0" width="820" height="360" fill={`url(#glow-${sceneIndex})`} />
 
-      {/* طبقات أمواج 2D متحركة لكل مشهد */}
-      {[0, 1, 2].map((layer) => {
-        const topOffset = 152 + layer * 62;
-        const dir = layer % 2 === 0 ? 1 : -1;
-        const shiftX = waveShift * dir * (0.65 + layer * 0.25);
+        {theme === "hook99" && (
+          <g transform={`translate(${drift * 18}, ${floatY * 0.5})`}>
+            {/* صخرة وأفق بحري ضيق */}
+            <path
+              d="M 480 250 L 660 175 L 770 210 L 820 360 L 450 360 Z"
+              fill="#1E2D46"
+              stroke="#E0A938"
+              strokeOpacity="0.35"
+              strokeWidth="2"
+            />
+            {/* قوس أفق ضيق */}
+            <path
+              d="M 60 190 Q 410 120 760 190"
+              fill="none"
+              stroke="#E0A938"
+              strokeOpacity="0.45"
+              strokeWidth="3"
+              strokeDasharray="10 10"
+            />
+            {/* أمواج متحركة */}
+            <path
+              d="M -40 245 Q 160 215 360 245 T 760 245 T 920 245 L 920 360 L -40 360 Z"
+              fill="#091322"
+              fillOpacity="0.82"
+            />
+          </g>
+        )}
 
-        return (
-          <div
-            key={layer}
-            style={{
-              position: "absolute",
-              top: topOffset,
-              left: -130,
-              right: -130,
-              height: 120,
-              borderRadius: "48% 52% 0 0",
-              transform: `translate3d(${shiftX}px, ${floatY * 0.35}px, 0)`,
-              backgroundColor: isMercy
-                ? `rgba(30, 58, 95, ${0.14 + layer * 0.08})`
-                : isDark
-                ? `rgba(10, 24, 44, ${0.58 + layer * 0.14})`
-                : `rgba(30, 58, 95, ${0.12 + layer * 0.07})`,
-              borderTop: `2px solid ${
-                isMercy ? "#FFF7DC" : palette.accent
-              }44`,
-            }}
-          />
-        );
-      })}
+        {theme === "shock100" && (
+          <g transform={`translate(${drift * 22}, ${floatY * 0.6})`}>
+            {/* 3 طبقات ظلمة متراكبة */}
+            <ellipse
+              cx="410"
+              cy="195"
+              rx="350"
+              ry="135"
+              fill="#050A14"
+              stroke="#E0A938"
+              strokeOpacity="0.22"
+              strokeWidth="2"
+            />
+            <ellipse
+              cx="410"
+              cy="205"
+              rx="250"
+              ry="95"
+              fill="#03070E"
+              stroke="#E0A938"
+              strokeOpacity="0.32"
+              strokeWidth="2"
+            />
+            {/* شكل 2D مبسط للحوت في العمق */}
+            <path
+              d="M 250 205 Q 370 145 505 185 L 575 155 L 555 205 L 575 255 L 505 225 Q 370 265 250 205 Z"
+              fill="#132642"
+              stroke="#E0A938"
+              strokeOpacity="0.55"
+              strokeWidth="2.5"
+            />
+            <circle cx="315" cy="198" r="5" fill="#E0A938" />
+          </g>
+        )}
 
-      {/* شارة حالة المشهد داخل المستطيل */}
+        {theme === "path" && (
+          <g transform={`translate(${drift * 16}, ${floatY * 0.5})`}>
+            {/* حلقات نداء صاعدة نحو نور خافت */}
+            <circle
+              cx="410"
+              cy="185"
+              r={55 + ((frame * 1.4) % 95)}
+              fill="none"
+              stroke="#E0A938"
+              strokeOpacity="0.35"
+              strokeWidth="2.5"
+            />
+            <circle
+              cx="410"
+              cy="185"
+              r={25 + ((frame * 1.4) % 65)}
+              fill="none"
+              stroke="#E0A938"
+              strokeOpacity="0.6"
+              strokeWidth="2.5"
+            />
+            <circle cx="410" cy="185" r="24" fill="#E0A938" fillOpacity="0.9" />
+          </g>
+        )}
+
+        {theme === "mercy" && (
+          <g transform={`translate(${drift * 14}, ${floatY * 0.4})`}>
+            {/* شمس الفرج وأشعة النور */}
+            <circle cx="410" cy="135" r="62" fill="#FFF4BF" />
+            <circle
+              cx="410"
+              cy="135"
+              r={84 + Math.sin(frame * 0.1) * 8}
+              fill="none"
+              stroke="#FFF8D6"
+              strokeOpacity="0.55"
+              strokeWidth="3"
+            />
+            {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
+              <line
+                key={deg}
+                x1="410"
+                y1="135"
+                x2={410 + Math.cos((deg * Math.PI) / 180) * 145}
+                y2={135 + Math.sin((deg * Math.PI) / 180) * 145}
+                stroke="#FFF7CC"
+                strokeOpacity="0.35"
+                strokeWidth="3"
+              />
+            ))}
+            <path
+              d="M -40 265 Q 180 235 410 265 T 880 265 L 880 360 L -40 360 Z"
+              fill="#28466E"
+              fillOpacity="0.25"
+            />
+          </g>
+        )}
+      </svg>
+
+      {/* شارة وصفية داخل المستطيل */}
       <div
         style={{
           position: "absolute",
@@ -145,7 +225,7 @@ const SceneRectangleIllustration: React.FC<{
           gap: 10,
           padding: "8px 18px",
           borderRadius: 999,
-          backgroundColor: "rgba(15, 20, 30, 0.72)",
+          backgroundColor: "rgba(15, 20, 30, 0.75)",
           border: `1px solid ${palette.accent}66`,
         }}
       >
@@ -242,23 +322,26 @@ const SceneView: React.FC<{
     [cleanNarration]
   );
 
+  // إبطاء وتيرة الكلمات لتتناسب أكثر مع سرعة الصوت (~2.85 كلمة بالثانية) وتوزيعها على مدة المشهد
   const wordTimings = useMemo(() => {
-    const naturalSpokenFrames = Math.max(
-      18,
-      Math.min(durationInFrames - 6, Math.round((words.length / 4.2) * fps))
+    const paceFrames = Math.round((words.length / 2.85) * fps);
+    const targetSpan = Math.max(
+      24,
+      Math.min(durationInFrames - 8, Math.max(paceFrames, Math.round(durationInFrames * 0.88)))
     );
+
     const weights = words.map((w) => {
       const hasPause = /[.؟!،؛:]/.test(w);
-      return Math.max(1.5, w.length) + (hasPause ? 2.5 : 0);
+      return Math.max(2, w.length) + (hasPause ? 4.5 : 0);
     });
     const totalWeight = weights.reduce((acc, w) => acc + w, 0) || 1;
 
     let cursor = 0;
     return words.map((word, idx) => {
-      const startFrame = Math.round((cursor / totalWeight) * naturalSpokenFrames);
+      const startFrame = Math.round((cursor / totalWeight) * targetSpan);
       const spanFrames = Math.max(
-        4,
-        Math.round((weights[idx] / totalWeight) * naturalSpokenFrames)
+        6,
+        Math.round((weights[idx] / totalWeight) * targetSpan)
       );
       cursor += weights[idx];
       return {
@@ -289,7 +372,7 @@ const SceneView: React.FC<{
   const enterSpring = spring({
     frame: localFrame,
     fps,
-    config: { damping: 14, stiffness: 220, mass: 0.65 },
+    config: { damping: 14, stiffness: 210, mass: 0.65 },
   });
 
   const inTranslateY = interpolate(enterSpring, [0, 1], [40, 0]);
