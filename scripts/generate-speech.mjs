@@ -12,11 +12,10 @@ const outputWav = path.join(publicDir, "speech.wav");
 const timingJson = path.join(publicDir, "speech-timing.json");
 
 const fallbackStory = [
-  "رجل قتل تسعة وتسعين نفسًا، فهل لتوبته باب؟",
-  "سأل عابدًا: هل لي من توبة؟ فقال العابد: لا، فقتله فأتمّ به المئة.",
-  "ثم سأل عالمًا، فقال له: ومن يحول بينك وبين التوبة؟ اذهب إلى أرض أهلها صالحون.",
-  "مشى الرجل في الطريق، فأدركه الموت في منتصفه، فاختصمت فيه ملائكة الرحمة وملائكة العذاب.",
-  "فأُمروا أن يقيسوا المسافة، فوُجد أقرب إلى الأرض الطيبة بشبر، فغُفر له. كم كان بينه وبين الجنة؟",
+  "هل ضاقت بك الدنيا يومًا وظننت أنه لا مخرج؟",
+  "في هذه اللحظات تشتد المواقف ويبدو الطريق مسدودًا من كل جهة.",
+  "ولكن القلب المؤمن لا ييأس؛ يلجأ إلى الله بالدعاء وحسن الظن به سبحانه.",
+  "فيأتي الفرج من حيث لا تحتسب. اكتب الحمد لله إن أراح هذا قلبك.",
 ].join(" ");
 
 let fullScript = fallbackStory;
@@ -121,7 +120,7 @@ const durationRaw = execFileSync(
 
 const durationSec = Number(parseFloat(durationRaw).toFixed(2));
 const fps = 30;
-const totalFrames = Math.max(30, Math.ceil(durationSec * fps));
+const totalFrames = Math.max(30, Math.ceil(durationSec * fps) + 15);
 
 const weights =
   cueTexts.length > 0
@@ -133,8 +132,8 @@ let frameCursor = 0;
 const cuesTiming = weights.map((w, idx) => {
   const isLast = idx === weights.length - 1;
   const frames = isLast
-    ? Math.max(15, totalFrames - frameCursor)
-    : Math.max(15, Math.round((w / weightSum) * totalFrames));
+    ? Math.max(20, totalFrames - frameCursor)
+    : Math.max(20, Math.round((w / weightSum) * totalFrames));
   const startFrame = frameCursor;
   const endFrame = startFrame + frames;
   frameCursor = endFrame;
