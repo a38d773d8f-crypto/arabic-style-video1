@@ -48,6 +48,12 @@ jobs:
           TOPIC: ${{ github.event.inputs.topic }}
           RUN_MODE: ${{ github.event.inputs.run_mode }}
           AUTO_PUBLISH: ${{ github.event.inputs.auto_publish }}
+          YT_API_KEY: ${{ secrets.YT_API_KEY }}
+          YT_CHANNEL_ID: ${{ secrets.YT_CHANNEL_ID }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_PRIVACY_STATUS: "public"
         run: node scripts/executive-director.mjs
 
       - name: Upload rendered video and director report
@@ -57,5 +63,7 @@ jobs:
           name: hikaya-executive-output
           path: |
             out/output.mp4
+            out/metadata.txt
             out/director-report.json
+            out/publish-result.json
           if-no-files-found: ignore
