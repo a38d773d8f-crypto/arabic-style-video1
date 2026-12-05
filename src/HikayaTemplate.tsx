@@ -60,7 +60,6 @@ const SceneVisualMotif: React.FC<{
         boxShadow: `0 18px 45px rgba(0, 0, 0, ${isDark ? 0.35 : 0.1})`,
       }}
     >
-      {/* شعاع نور علوي متحرك */}
       <div
         style={{
           position: "absolute",
@@ -77,7 +76,6 @@ const SceneVisualMotif: React.FC<{
         }}
       />
 
-      {/* طبقات أمواج وخطوط أفقية تمنح كل مشهد حركة مختلفة */}
       {[0, 1, 2].map((layer) => {
         const topOffset = 115 + layer * 36;
         const direction = layer % 2 === 0 ? 1 : -1;
@@ -161,9 +159,70 @@ const SceneView: React.FC<{
     extrapolateRight: "clamp",
   });
 
+  // نأخذ الكلمات من narration إذا كانت متوفرة ليكون التزامن مع الإلقاء الصوتي أقرب
+  const spokenSource = scene.narration || scene.headline;
   const words = useMemo(() => {
-    return scene.headline.split(/\s+/).filter(Boolean);
-  }, [scene.headline]);
+    return spokenSource.split(/\s+/).filter(Boolean);
+  }, [spokenSource]);
+
+  // حساب وزن كل كلمة لطولها وعلامات الترقيم لتوزيع أزمنة ظهورها داخل مدة المشهد
+  const wordTimings = useMemo(() => {
+    const usableFrames = Math.max(20, durationInFrames - 18);
+    const weights = words.map((w) => {
+      const hasPause = /[.؟!،؛:]/.test(w);
+      return Math.max(1, w.length) + (hasPause ? 3.5 : 0);
+    });
+    const totalWeight = weights.reduce((acc, w) => acc + w, 0) || 1;
+
+    let cursor = 0;
+    return words.map((word, idx) => {
+      const startFrame = Math.round((cursor / totalWeight) * usableFrames);
+      const spanFrames = Math.max(
+        4,
+        Math.round((weights[idx] / totalWeight) * usableFrames)
+      );
+      cursor += weights[idx];
+      return {
+        word,
+        startFrame,
+        endFrame: Math.min(durationInFrames - 4, startFrame + spanFrames),
+      };
+    });
+  }, [words, durationInFrames]);
+
+  const activeWordIndex = useMemo(() => {
+    for (let i = wordTimings.length - 1; i >= 0; i--) {
+      if (frame >= wordTimings[i].startFrame) {
+        return i;
+      }
+    }
+    return 0;
+  }, [frame, wordTimings]);
+
+  const currentWordItem = wordTimings[activeWordIndex] || wordTimings[0];
+  const cleanCurrentWord = currentWordItem
+    ? currentWordItem.word.replace(/[…،.؟!:«»"()]/g, "")
+    : "";
+
+  const isCurrentHighlighted =
+    currentWordItem &&
+    scene.highlightWords.some(
+      (hw) =>
+        cleanCurrentWord.includes(hw) ||
+        hw.includes(cleanCurrentWord) ||
+        currentWordItem.word.includes(hw)
+    );
+
+  const wordPopProgress = currentWordItem
+    ? spring({
+        frame: Math.max(0, frame - currentWordItem.startFrame),
+        fps,
+        config: { damping: 14, stiffness: 190, mass: 0.7 },
+      })
+    : 1;
+
+  const currentWordScale = interpolate(wordPopProgress, [0, 1], [0.78, 1]);
+  const currentWordY = interpolate(wordPopProgress, [0, 1], [22, 0]);
 
   const isDarkEmphasis =
     scene.visualTheme === "hook99" ||
@@ -188,7 +247,6 @@ const SceneView: React.FC<{
     >
       <style>{FONT_CSS}</style>
 
-      {/* طبقة الإضاءة والحركة المستمرة للكاميرا */}
       <AbsoluteFill
         style={{
           transform: `scale(${cameraScale})`,
@@ -235,7 +293,6 @@ const SceneView: React.FC<{
         />
       </AbsoluteFill>
 
-      {/* الإطار العلوي: اسم السلسلة والمعرّف المعزول */}
       <div
         style={{
           position: "relative",
@@ -300,7 +357,7 @@ const SceneView: React.FC<{
         </span>
       </div>
 
-      {/* المحتوى الرئيسي في منتصف الشاشة */}
+      {/* عرض كلمة واحدة في كل لحظة متزامنة مع النص المقروء */}
       <div
         style={{
           position: "relative",
@@ -315,60 +372,43 @@ const SceneView: React.FC<{
           transform: `translateY(${headlineTranslateY}px)`,
         }}
       >
-        {/* العنوان الرئيسي كلمة بكلمة مع إبراز الكلمات المفتاحية */}
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            justifyContent: "center",
-            alignItems: "center",
-            columnGap: 16,
-            rowGap: 10,
-            maxWidth: 940,
-          }}
-        >
-          {words.map((word, idx) => {
-            const cleanWord = word.replace(/[…،.؟!:«»"()]/g, "");
-            const isHighlighted = scene.highlightWords.some(
-              (hw) => cleanWord.includes(hw) || hw.includes(cleanWord)
-            );
-            const wordStart = idx * 2;
-            const wordOpacity = interpolate(
-              frame,
-              [wordStart, wordStart + 6],
-              [0.25, 1],
-              {
-                extrapolateLeft: "clamp",
-                extrapolateRight: "clamp",
-              }
-            );
+        {currentWordItem && (
+          <div
+            key={`${scene.id}-active-${activeWordIndex}`}
+            style={{
+              minHeight: 150,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "14px 34px",
+              borderRadius: 28,
+              backgroundColor: isCurrentHighlighted
+                ? `${palette.accent}22`
+                : "transparent",
+              transform: `translateY(${currentWordY}px) scale(${currentWordScale})`,
+            }}
+          >
+            <span
+              style={{
+                fontSize: isCurrentHighlighted ? 96 : 84,
+                lineHeight: 1.25,
+                fontWeight: isCurrentHighlighted ? 900 : 800,
+                color: isCurrentHighlighted ? palette.accent : primaryTextColor,
+                textShadow: isCurrentHighlighted
+                  ? `0 8px 28px ${palette.accent}55`
+                  : `0 4px 18px rgba(0,0,0,${isDarkEmphasis ? 0.45 : 0.08})`,
+              }}
+            >
+              {currentWordItem.word}
+            </span>
+          </div>
+        )}
 
-            return (
-              <span
-                key={`${scene.id}-w-${idx}`}
-                style={{
-                  opacity: wordOpacity,
-                  fontSize: isHighlighted ? 68 : 58,
-                  lineHeight: 1.35,
-                  fontWeight: isHighlighted ? 900 : 800,
-                  color: isHighlighted ? palette.accent : primaryTextColor,
-                  textShadow: isHighlighted
-                    ? `0 6px 24px ${palette.accent}44`
-                    : "none",
-                }}
-              >
-                {word}
-              </span>
-            );
-          })}
-        </div>
-
-        {/* النص الداعم */}
         {scene.supportingText && (
           <p
             style={{
-              marginTop: 32,
-              fontSize: 36,
+              marginTop: 28,
+              fontSize: 34,
               lineHeight: 1.5,
               fontWeight: 700,
               color: secondaryTextColor,
@@ -379,17 +419,16 @@ const SceneView: React.FC<{
           </p>
         )}
 
-        {/* عبارة الختام المرتبطة بالبداية */}
         {isLastScene && (
           <div
             style={{
-              marginTop: 42,
+              marginTop: 36,
               padding: "18px 34px",
               borderRadius: 24,
               backgroundColor: palette.primary,
               border: `2px solid ${palette.accent}`,
               color: palette.background,
-              fontSize: 38,
+              fontSize: 36,
               fontWeight: 800,
             }}
           >
@@ -398,7 +437,6 @@ const SceneView: React.FC<{
         )}
       </div>
 
-      {/* تذييل المشهد: المصدر وشريط التقدم */}
       <div
         style={{
           position: "relative",
