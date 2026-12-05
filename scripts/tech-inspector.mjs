@@ -24,6 +24,11 @@ function createFallbackAudio(wavPath) {
   }
 }
 
+function extractSuggestedCode(textOutput) {
+  const codeBlockMatch = String(textOutput || "").match(/```[\w-]*\n([\s\S]*?)```/);
+  return codeBlockMatch ? codeBlockMatch[1].trim() : "";
+}
+
 export function healMediaAssets() {
   ensureDir(PUBLIC_DIR);
   ensureDir(OUT_DIR);
@@ -75,8 +80,68 @@ export function healMediaAssets() {
   };
 }
 
+export async function verifyGeminiKey() {
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      status: "missing_key",
+      message: "مفتاح GEMINI_API_KEY غير موجود في متغيرات البيئة.",
+    };
+  }
+
+  const endpoint =
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" +
+    encodeURIComponent(apiKey);
+
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: "رد بكلمة واحدة فقط: READY إذا كان المفتاح يعمل." },
+            ],
+          },
+        ],
+      }),
+    });
+
+    const data = await response.json();
+    if (!response.ok) {
+      return {
+        ok: false,
+        status: `http_${response.status}`,
+        message: data?.error?.message || `فشل التحقق من المفتاح (HTTP ${response.status})`,
+      };
+    }
+
+    const reply =
+      data?.candidates?.[0]?.content?.parts
+        ?.map((p) => p?.text || "")
+        .join(" ")
+        .trim() || "READY";
+
+    return {
+      ok: true,
+      status: "active",
+      model: "models/gemini-3.5-flash-lite",
+      reply,
+      message: "مفتاح Google AI Studio (GEMINI_API_KEY) يعمل بنجاح.",
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: "network_error",
+      message: `تعذر الوصول إلى Google AI Studio: ${err.message}`,
+    };
+  }
+}
+
 export async function diagnoseWithGemini(errorText, contextInfo = {}) {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
   ensureDir(OUT_DIR);
 
   const baseReport = {
@@ -147,6 +212,7 @@ export async function diagnoseWithGemini(errorText, contextInfo = {}) {
 
     baseReport.usedGemini = true;
     baseReport.diagnosis = textOutput;
+    baseReport.suggestedCode = extractSuggestedCode(textOutput);
 
     fs.writeFileSync(
       path.join(OUT_DIR, "inspector-report.json"),
@@ -176,13 +242,84 @@ export async function diagnoseWithGemini(errorText, contextInfo = {}) {
   }
 }
 
+export async function createUserOfficeAndHandover(issueText) {
+  ensureDir(OUT_DIR);
+  const keyCheck = await verifyGeminiKey();
+  const problemSummary =
+    String(issueText || "").trim() ||
+    "تعذر تجديد access_token لرفع الفيديو خاصاً على يوتيوب بسبب 401 invalid_client (The OAuth client was not found).";
+
+  const geminiDiag = await diagnoseWithGemini(problemSummary, {
+    ownerOffice: "مكتب المستخدم الخاص",
+    geminiKeyStatus: keyCheck,
+  });
+
+  const options = [
+    {
+      id: "option-1",
+      title: "الخيار 1: توحيد عميل OAuth داخل Google Cloud وتحديث الأسرار",
+      details:
+        "إنشاء OAuth Client ID جديد وصحيح في نفس مشروع Google Cloud مع تفعيل YouTube Data API v3، ثم استخراج Refresh Token جديد لنفس القناة وتحديث YT_CLIENT_ID وYT_CLIENT_SECRET وYT_REFRESH_TOKEN في GitHub Secrets.",
+    },
+    {
+      id: "option-2",
+      title: "الخيار 2: جعل الرفع الخاص اختيارياً/غير معطّل للمسار مؤقتاً",
+      details:
+        "حفظ الفيديو out/output.mp4 وتقرير النشر في Artifacts وإنهاء المسار بنجاح حتى يتم تجهيز مفاتيح OAuth دون إيقاف خط الإنتاج.",
+    },
+  ];
+
+  const officePayload = {
+    createdAt: new Date().toISOString(),
+    officeName: "مكتب المستخدم الخاص — حكايا الإيمان",
+    preparedBy: "الفاحص التقني",
+    handedOverTo: "المدير التنفيذي",
+    geminiKeyCheck: keyCheck,
+    problemReport: {
+      summary: problemSummary,
+      aiDiagnosis: geminiDiag.diagnosis,
+    },
+    solutionOptions: options,
+    directorDiscussionPrompt:
+      "أهلاً بك داخل مكتبك الخاص. التقرير وصلني من الفاحص التقني: الفيديو جاهز والمفتاح تم فحصه، والعائق الوحيد هو تطابق بيانات OAuth لرفع يوتيوب. أي خيار نعتمد الآن؟",
+  };
+
+  const officeJsonPath = path.join(OUT_DIR, "my-office.json");
+  const officeMdPath = path.join(OUT_DIR, "my-office.md");
+
+  fs.writeFileSync(officeJsonPath, JSON.stringify(officePayload, null, 2), "utf8");
+
+  const mdLines = [
+    "# مكتب المستخدم الخاص — حكايا الإيمان",
+    "",
+    `- **تاريخ الإنشاء:** ${officePayload.createdAt}`,
+    `- **معد التقرير:** ${officePayload.preparedBy}`,
+    `- **المستلم:** ${officePayload.handedOverTo}`,
+    `- **حالة مفتاح Google AI Studio:** ${keyCheck.message}`,
+    "",
+    "## 1. تقرير المشكلة من الفاحص التقني",
+    problemSummary,
+    "",
+    "### تشخيص إضافي",
+    geminiDiag.diagnosis,
+    "",
+    "## 2. خيارات الحل المقدمة للمدير التنفيذي",
+    ...options.map((o) => `- **${o.title}:** ${o.details}`),
+    "",
+    "## 3. نقاش المدير التنفيذي داخل مكتبك",
+    `> ${officePayload.directorDiscussionPrompt}`,
+  ];
+
+  fs.writeFileSync(officeMdPath, mdLines.join("\n"), "utf8");
+
+  console.log("🏢 [الفاحص التقني] تم إنشاء مكتبك الخاص: out/my-office.md و out/my-office.json");
+  console.log(`🔑 فحص مفتاح Google AI Studio: ${keyCheck.message}`);
+  console.log("📨 [الفاحص التقني -> المدير التنفيذي] تم تسليم تقرير المشكلة وخيارات الحل.");
+  console.log("👔 [المدير التنفيذي داخل مكتبك]: " + officePayload.directorDiscussionPrompt);
+
+  return officePayload;
+}
+
 const mode = process.argv[2] || "heal";
 if (mode === "heal") {
-  const res = healMediaAssets();
-  console.log(JSON.stringify(res, null, 2));
-} else if (mode === "diagnose") {
-  const errArg = process.argv.slice(3).join(" ");
-  diagnoseWithGemini(errArg).then((res) => {
-    console.log(res.diagnosis);
-  });
-}
+  const res =
