@@ -2,7 +2,6 @@ import React, { useMemo } from "react";
 import {
   AbsoluteFill,
   Audio,
-  Img,
   Sequence,
   interpolate,
   spring,
@@ -31,19 +30,21 @@ const SceneRectangleIllustration: React.FC<{
   frame: number;
   sceneIndex: number;
 }> = ({ theme, palette, isDark, progress, frame, sceneIndex }) => {
-  const artZoom = interpolate(progress, [0, 1], [1.02, 1.12], {
+  const waveShift = interpolate(progress, [0, 1], [-55, 55], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
-  const artPanX = interpolate(progress, [0, 1], [-18, 18], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
-  const artPanY = interpolate(progress, [0, 1], [10, -10], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
-  const pulse = 1 + Math.sin(frame * 0.08) * 0.015;
+  const rayOpacity =
+    theme === "mercy"
+      ? interpolate(progress, [0, 1], [0.25, 0.9], {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+        })
+      : interpolate(progress, [0, 1], [0.12, 0.35], {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+        });
+  const floatY = Math.sin(frame * 0.09 + sceneIndex) * 10;
 
   const badgeLabel =
     theme === "hook99"
@@ -54,7 +55,7 @@ const SceneRectangleIllustration: React.FC<{
       ? "نداء القلب"
       : "نور الفرج";
 
-  const imageSrc = staticFile(`scenes/scene-${sceneIndex + 1}.jpg`);
+  const isMercy = theme === "mercy";
 
   return (
     <div
@@ -64,41 +65,76 @@ const SceneRectangleIllustration: React.FC<{
         height: 360,
         borderRadius: 36,
         overflow: "hidden",
-        transform: `scale(${pulse})`,
         border: `2px solid ${palette.accent}66`,
-        backgroundColor: isDark ? "#0B1320" : "#EFE5D4",
+        background: isMercy
+          ? "linear-gradient(180deg, #FFF7E2 0%, #ECC983 55%, #C68E32 100%)"
+          : isDark
+          ? "linear-gradient(180deg, #09111E 0%, #11223A 55%, #060B14 100%)"
+          : "linear-gradient(180deg, #F7F0E4 0%, #E3CFAF 100%)",
         boxShadow: isDark
           ? "0 22px 54px rgba(0, 0, 0, 0.45)"
           : "0 18px 42px rgba(28, 21, 16, 0.14)",
       }}
     >
-      <Img
-        src={imageSrc}
-        style={{
-          width: "100%",
-          height: "100%",
-          objectFit: "cover",
-          transform: `translate3d(${artPanX}px, ${artPanY}px, 0) scale(${artZoom})`,
-          filter:
-            theme === "mercy"
-              ? "brightness(1.15) saturate(1.1)"
-              : isDark
-              ? "brightness(0.85) contrast(1.08)"
-              : "brightness(1.02)",
-        }}
-      />
-
+      {/* شعاع نور أو ظلمة متدرجة */}
       <div
         style={{
           position: "absolute",
           inset: 0,
-          background:
-            theme === "mercy"
-              ? "linear-gradient(180deg, rgba(255, 236, 179, 0.22) 0%, rgba(224, 169, 56, 0.18) 100%)"
-              : "linear-gradient(180deg, rgba(7, 12, 20, 0.28) 0%, rgba(7, 12, 20, 0.52) 100%)",
+          background: isMercy
+            ? `radial-gradient(circle at ${50 + waveShift * 0.2}% 22%, rgba(255, 250, 220, ${rayOpacity}), rgba(224, 169, 56, 0.12) 70%, transparent 100%)`
+            : `radial-gradient(circle at ${50 + waveShift * 0.25}% 24%, rgba(224, 169, 56, ${rayOpacity}), rgba(4, 9, 18, 0.72) 74%)`,
         }}
       />
 
+      {/* جرم سماوي / ضوء أمل متحرك */}
+      <div
+        style={{
+          position: "absolute",
+          top: isMercy ? 44 : 62 + sceneIndex * 10,
+          left: "50%",
+          width: isMercy ? 116 : 74,
+          height: isMercy ? 116 : 74,
+          borderRadius: "50%",
+          transform: `translate3d(calc(-50% + ${waveShift * 0.45}px), ${floatY}px, 0)`,
+          background: isMercy
+            ? "radial-gradient(circle, #FFFDF2 0%, #F7C948 65%, rgba(247,201,72,0) 100%)"
+            : "radial-gradient(circle, rgba(224,169,56,0.55) 0%, rgba(224,169,56,0) 75%)",
+          boxShadow: isMercy ? "0 0 42px rgba(255, 224, 102, 0.85)" : "none",
+        }}
+      />
+
+      {/* طبقات أمواج 2D متحركة لكل مشهد */}
+      {[0, 1, 2].map((layer) => {
+        const topOffset = 152 + layer * 62;
+        const dir = layer % 2 === 0 ? 1 : -1;
+        const shiftX = waveShift * dir * (0.65 + layer * 0.25);
+
+        return (
+          <div
+            key={layer}
+            style={{
+              position: "absolute",
+              top: topOffset,
+              left: -130,
+              right: -130,
+              height: 120,
+              borderRadius: "48% 52% 0 0",
+              transform: `translate3d(${shiftX}px, ${floatY * 0.35}px, 0)`,
+              backgroundColor: isMercy
+                ? `rgba(30, 58, 95, ${0.14 + layer * 0.08})`
+                : isDark
+                ? `rgba(10, 24, 44, ${0.58 + layer * 0.14})`
+                : `rgba(30, 58, 95, ${0.12 + layer * 0.07})`,
+              borderTop: `2px solid ${
+                isMercy ? "#FFF7DC" : palette.accent
+              }44`,
+            }}
+          />
+        );
+      })}
+
+      {/* شارة حالة المشهد داخل المستطيل */}
       <div
         style={{
           position: "absolute",
