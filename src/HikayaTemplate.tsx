@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 import {
   AbsoluteFill,
   Audio,
+  Img,
   Sequence,
   interpolate,
   spring,
@@ -22,22 +23,38 @@ const FONT_CSS = `
 const stripArabicDiacritics = (input: string) =>
   input.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, "");
 
-const StoryIllustrationStage: React.FC<{
+const SceneRectangleIllustration: React.FC<{
   theme: EpisodeScene["visualTheme"];
   palette: HikayaEpisodeProps["palette"];
   isDark: boolean;
   progress: number;
   frame: number;
-}> = ({ theme, palette, isDark, progress, frame }) => {
-  const waveOffset = interpolate(progress, [0, 1], [-55, 55], {
+  sceneIndex: number;
+}> = ({ theme, palette, isDark, progress, frame, sceneIndex }) => {
+  const artZoom = interpolate(progress, [0, 1], [1.02, 1.12], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
-  const lightSpread = interpolate(progress, [0, 1], [0.25, 0.85], {
+  const artPanX = interpolate(progress, [0, 1], [-18, 18], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
-  const floatY = Math.sin(frame * 0.09) * 10;
+  const artPanY = interpolate(progress, [0, 1], [10, -10], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const pulse = 1 + Math.sin(frame * 0.08) * 0.015;
+
+  const badgeLabel =
+    theme === "hook99"
+      ? "لحظة ضيق"
+      : theme === "shock100"
+      ? "ظلمات متراكبة"
+      : theme === "path"
+      ? "نداء القلب"
+      : "نور الفرج";
+
+  const imageSrc = staticFile(`scenes/scene-${sceneIndex + 1}.jpg`);
 
   return (
     <div
@@ -45,106 +62,73 @@ const StoryIllustrationStage: React.FC<{
         position: "relative",
         width: 820,
         height: 360,
-        borderRadius: 40,
+        borderRadius: 36,
         overflow: "hidden",
-        border: `2px solid ${palette.accent}55`,
-        background:
-          theme === "mercy"
-            ? "linear-gradient(180deg, #FBF3E4 0%, #E7CFA0 55%, #C8963E 100%)"
-            : isDark
-            ? "linear-gradient(180deg, #0B1320 0%, #132238 58%, #070C14 100%)"
-            : "linear-gradient(180deg, #F6EFE4 0%, #E6D6BC 100%)",
+        transform: `scale(${pulse})`,
+        border: `2px solid ${palette.accent}66`,
+        backgroundColor: isDark ? "#0B1320" : "#EFE5D4",
         boxShadow: isDark
-          ? "0 24px 60px rgba(0, 0, 0, 0.45)"
-          : "0 20px 48px rgba(28, 21, 16, 0.14)",
+          ? "0 22px 54px rgba(0, 0, 0, 0.45)"
+          : "0 18px 42px rgba(28, 21, 16, 0.14)",
       }}
     >
-      {/* إشعاع أو ظلمة حسب طبيعة المشهد */}
+      <Img
+        src={imageSrc}
+        style={{
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+          transform: `translate3d(${artPanX}px, ${artPanY}px, 0) scale(${artZoom})`,
+          filter:
+            theme === "mercy"
+              ? "brightness(1.15) saturate(1.1)"
+              : isDark
+              ? "brightness(0.85) contrast(1.08)"
+              : "brightness(1.02)",
+        }}
+      />
+
       <div
         style={{
           position: "absolute",
           inset: 0,
           background:
             theme === "mercy"
-              ? `radial-gradient(circle at 50% 25%, rgba(255, 245, 200, ${lightSpread}), rgba(224, 169, 56, 0.15) 68%, transparent 100%)`
-              : `radial-gradient(circle at ${50 + waveOffset * 0.3}% 20%, rgba(224, 169, 56, ${
-                  isDark ? 0.22 : 0.35
-                }), rgba(4, 9, 18, ${isDark ? 0.75 : 0.15}) 72%)`,
+              ? "linear-gradient(180deg, rgba(255, 236, 179, 0.22) 0%, rgba(224, 169, 56, 0.18) 100%)"
+              : "linear-gradient(180deg, rgba(7, 12, 20, 0.28) 0%, rgba(7, 12, 20, 0.52) 100%)",
         }}
       />
 
-      {/* طبقات الأمواج المتحركة لشرح البحر والظلمات والفرج */}
-      {[0, 1, 2].map((idx) => {
-        const topPos = 150 + idx * 58;
-        const dir = idx % 2 === 0 ? 1 : -1;
-        const layerShift = waveOffset * dir * (0.6 + idx * 0.25);
-
-        return (
-          <div
-            key={idx}
-            style={{
-              position: "absolute",
-              top: topPos,
-              left: -120,
-              right: -120,
-              height: 120,
-              borderRadius: "48% 52% 0 0",
-              transform: `translate3d(${layerShift}px, ${floatY * 0.4}px, 0)`,
-              backgroundColor:
-                theme === "mercy"
-                  ? `rgba(30, 58, 95, ${0.14 + idx * 0.08})`
-                  : isDark
-                  ? `rgba(12, 26, 46, ${0.55 + idx * 0.15})`
-                  : `rgba(30, 58, 95, ${0.12 + idx * 0.07})`,
-              borderTop: `2px solid ${
-                theme === "mercy" ? "#FFF6D6" : palette.accent
-              }44`,
-            }}
-          />
-        );
-      })}
-
-      {/* مؤشر بصري رمزي يوضح التحول بين الظلمات والدعاء والنور */}
       <div
         style={{
           position: "absolute",
-          top: 34,
-          left: "50%",
-          transform: `translate3d(${waveOffset * 0.35}px, ${floatY}px, 0)`,
-          display: "flex",
+          top: 22,
+          right: 22,
+          display: "inline-flex",
           alignItems: "center",
-          gap: 14,
-          padding: "10px 24px",
+          gap: 10,
+          padding: "8px 18px",
           borderRadius: 999,
-          backgroundColor: isDark
-            ? "rgba(255, 255, 255, 0.08)"
-            : "rgba(21, 25, 34, 0.07)",
-          border: `1px solid ${palette.accent}55`,
+          backgroundColor: "rgba(15, 20, 30, 0.72)",
+          border: `1px solid ${palette.accent}66`,
         }}
       >
         <span
           style={{
-            width: 14,
-            height: 14,
+            width: 10,
+            height: 10,
             borderRadius: "50%",
             backgroundColor: palette.accent,
-            boxShadow: `0 0 18px ${palette.accent}`,
           }}
         />
         <span
           style={{
-            fontSize: 24,
+            fontSize: 22,
             fontWeight: 800,
-            color: theme === "mercy" ? "#151922" : palette.accent,
+            color: palette.accent,
           }}
         >
-          {theme === "hook99"
-            ? "لحظة ضيق"
-            : theme === "shock100"
-            ? "ظلمات متراكبة"
-            : theme === "path"
-            ? "نداء القلب"
-            : "نور الفرج"}
+          {badgeLabel}
         </span>
       </div>
     </div>
@@ -188,16 +172,15 @@ const SceneView: React.FC<{
     }
   );
 
-  // حركة كاميرا حقيقية (Zoom + Pan) خلال كل مشهد
-  const camZoom = interpolate(progress, [0, 1], [1.0, 1.08], {
+  const camZoom = interpolate(progress, [0, 1], [1.0, 1.06], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
-  const camPanX = interpolate(progress, [0, 1], [-24, 24], {
+  const camPanX = interpolate(progress, [0, 1], [-18, 18], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
-  const camPanY = interpolate(progress, [0, 1], [16, -16], {
+  const camPanY = interpolate(progress, [0, 1], [12, -12], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
@@ -224,19 +207,22 @@ const SceneView: React.FC<{
   );
 
   const wordTimings = useMemo(() => {
-    const usableFrames = Math.max(24, durationInFrames - 12);
+    const naturalSpokenFrames = Math.max(
+      18,
+      Math.min(durationInFrames - 6, Math.round((words.length / 4.2) * fps))
+    );
     const weights = words.map((w) => {
       const hasPause = /[.؟!،؛:]/.test(w);
-      return Math.max(1.5, w.length) + (hasPause ? 4 : 0);
+      return Math.max(1.5, w.length) + (hasPause ? 2.5 : 0);
     });
     const totalWeight = weights.reduce((acc, w) => acc + w, 0) || 1;
 
     let cursor = 0;
     return words.map((word, idx) => {
-      const startFrame = Math.round((cursor / totalWeight) * usableFrames);
+      const startFrame = Math.round((cursor / totalWeight) * naturalSpokenFrames);
       const spanFrames = Math.max(
-        5,
-        Math.round((weights[idx] / totalWeight) * usableFrames)
+        4,
+        Math.round((weights[idx] / totalWeight) * naturalSpokenFrames)
       );
       cursor += weights[idx];
       return {
@@ -245,7 +231,7 @@ const SceneView: React.FC<{
         endFrame: Math.min(durationInFrames, startFrame + spanFrames),
       };
     });
-  }, [words, durationInFrames]);
+  }, [words, durationInFrames, fps]);
 
   const activeIndex = useMemo(() => {
     for (let i = wordTimings.length - 1; i >= 0; i--) {
@@ -267,23 +253,22 @@ const SceneView: React.FC<{
   const enterSpring = spring({
     frame: localFrame,
     fps,
-    config: { damping: 13, stiffness: 210, mass: 0.65 },
+    config: { damping: 14, stiffness: 220, mass: 0.65 },
   });
 
-  // انتقال حركي بين الكلمة السابقة والحالية
-  const inTranslateY = interpolate(enterSpring, [0, 1], [46, 0]);
-  const inScale = interpolate(enterSpring, [0, 1], [0.72, 1.04]);
-  const settleScale = interpolate(localFrame, [0, activeSpan], [1.04, 1.0], {
+  const inTranslateY = interpolate(enterSpring, [0, 1], [40, 0]);
+  const inScale = interpolate(enterSpring, [0, 1], [0.76, 1.03]);
+  const settleScale = interpolate(localFrame, [0, activeSpan], [1.03, 1.0], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
 
   const prevAge = prevItem ? frame - prevItem.startFrame : 999;
-  const prevFade = interpolate(prevAge, [0, 7], [0.45, 0], {
+  const prevFade = interpolate(prevAge, [0, 6], [0.4, 0], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
-  const prevShiftY = interpolate(prevAge, [0, 7], [0, -34], {
+  const prevShiftY = interpolate(prevAge, [0, 6], [0, -30], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
@@ -325,7 +310,6 @@ const SceneView: React.FC<{
     >
       <style>{FONT_CSS}</style>
 
-      {/* طبقة الكاميرا المتحركة */}
       <AbsoluteFill
         style={{
           transform: `translate3d(${camPanX}px, ${camPanY}px, 0) scale(${camZoom})`,
@@ -362,7 +346,6 @@ const SceneView: React.FC<{
         />
       </AbsoluteFill>
 
-      {/* الشريط العلوي */}
       <div
         style={{
           position: "relative",
@@ -426,7 +409,6 @@ const SceneView: React.FC<{
         </span>
       </div>
 
-      {/* منطقة الرسوم التوضيحية والكلمة المتحركة */}
       <div
         style={{
           position: "relative",
@@ -436,26 +418,26 @@ const SceneView: React.FC<{
           flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
-          padding: "40px 56px 90px",
-          gap: 44,
-          transform: `translate3d(${camPanX * 0.4}px, ${camPanY * 0.4}px, 0) scale(${
-            1 + (camZoom - 1) * 0.5
+          padding: "36px 56px 80px",
+          gap: 40,
+          transform: `translate3d(${camPanX * 0.35}px, ${camPanY * 0.35}px, 0) scale(${
+            1 + (camZoom - 1) * 0.45
           })`,
         }}
       >
-        <StoryIllustrationStage
+        <SceneRectangleIllustration
           theme={scene.visualTheme}
           palette={palette}
           isDark={isDarkEmphasis}
           progress={progress}
           frame={frame}
+          sceneIndex={sceneIndex}
         />
 
-        {/* انتقال الكلمة السابقة نحو الكلمة الحالية */}
         <div
           style={{
             position: "relative",
-            minHeight: 190,
+            minHeight: 185,
             width: "100%",
             display: "flex",
             alignItems: "center",
@@ -474,7 +456,7 @@ const SceneView: React.FC<{
             >
               <span
                 style={{
-                  fontSize: 78,
+                  fontSize: 76,
                   fontWeight: 800,
                   color: primaryTextColor,
                 }}
@@ -552,7 +534,6 @@ const SceneView: React.FC<{
         )}
       </div>
 
-      {/* شريط التقدم والمصدر */}
       <div
         style={{
           position: "relative",
