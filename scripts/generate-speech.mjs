@@ -18,6 +18,99 @@ const fallbackStory = [
   "فيأتي الفرج من حيث لا تحتسب. اكتب الحمد لله إن أراح هذا قلبك.",
 ].join(" ");
 
+function cleanupTempFiles() {
+  for (const f of [tempMp3, tempWav, tempTxt]) {
+    try {
+      if (fs.existsSync(f)) fs.unlinkSync(f);
+    } catch {
+      // تجاهل أخطاء حذف الملفات المؤقتة
+    }
+  }
+}
+
+function writeFallbackSpeech(cueTexts, reasonText) {
+  console.warn(`تنبيه مولد الصوت: ${reasonText} — سيتم إنشاء مسار صوتي احتياطي صالح.`);
+  try {
+    execFileSync(
+      "ffmpeg",
+      [
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=r=44100:cl=mono",
+        "-t",
+        "12",
+        "-q:a",
+        "9",
+        "-acodec",
+        "pcm_s16le",
+        outputWav,
+      ],
+      { stdio: "inherit" }
+    );
+  } catch {
+    const sampleRate = 44100;
+    const seconds = 12;
+    const numSamples = sampleRate * seconds;
+    const dataSize = numSamples * 2;
+    const buffer = Buffer.alloc(44 + dataSize);
+    buffer.write("RIFF", 0);
+    buffer.writeUInt32LE(36 + dataSize, 4);
+    buffer.write("WAVE", 8);
+    buffer.write("fmt ", 12);
+    buffer.writeUInt32LE(16, 16);
+    buffer.writeUInt16LE(1, 20);
+    buffer.writeUInt16LE(1, 22);
+    buffer.writeUInt32LE(sampleRate, 24);
+    buffer.writeUInt32LE(sampleRate * 2, 28);
+    buffer.writeUInt16LE(2, 32);
+    buffer.writeUInt16LE(16, 34);
+    buffer.write("data", 36);
+    buffer.writeUInt32LE(dataSize, 40);
+    fs.writeFileSync(outputWav, buffer);
+  }
+
+  const fps = 30;
+  const durationSec = 12;
+  const totalFrames = durationSec * fps;
+  const count = Math.max(1, cueTexts.length);
+  const baseFrames = Math.floor(totalFrames / count);
+
+  let cursor = 0;
+  const cuesTiming = Array.from({ length: count }, (_, idx) => {
+    const isLast = idx === count - 1;
+    const frames = isLast ? Math.max(20, totalFrames - cursor) : Math.max(20, baseFrames);
+    const startFrame = cursor;
+    const endFrame = startFrame + frames;
+    cursor = endFrame;
+    return {
+      index: idx,
+      startFrame,
+      endFrame,
+      durationInFrames: frames,
+    };
+  });
+
+  fs.writeFileSync(
+    timingJson,
+    JSON.stringify(
+      {
+        durationSec,
+        fps,
+        totalFrames,
+        cuesTiming,
+        fallbackUsed: true,
+        reason: reasonText,
+      },
+      null,
+      2
+    ),
+    "utf8"
+  );
+  cleanupTempFiles();
+}
+
 let fullScript = fallbackStory;
 let cueTexts = [];
 
@@ -44,23 +137,26 @@ fullScript = fullScript.replace(/\s+/g, " ").trim();
 fs.mkdirSync(publicDir, { recursive: true });
 fs.writeFileSync(tempTxt, fullScript, "utf8");
 
-// xtts = صوت نجدي من مقطع مرجعي | edge = صوت ماجد
-const engine = process.env.TTS_ENGINE || "xtts";
-let sourceAudio;
+const requestedEngine = (process.env.TTS_ENGINE || "xtts").trim().toLowerCase();
+const ref = process.env.TTS_REF || path.join(publicDir, "najdi_ref.wav");
+let sourceAudio = null;
 
-if (engine === "xtts") {
-  const ref = process.env.TTS_REF || path.join(publicDir, "najdi_ref.wav");
+function tryRunXtts() {
   if (!fs.existsSync(ref)) {
-    console.error("ضع المقطع المرجعي في public/najdi_ref.wav");
-    process.exit(1);
+    throw new Error("ملف المرجع الصوتي public/najdi_ref.wav غير موجود");
   }
   execFileSync(
     process.env.PYTHON || "python3",
     [path.join(repoRoot, "scripts", "xtts_speak.py"), tempTxt, ref, tempWav],
     { stdio: "inherit" }
   );
-  sourceAudio = tempWav;
-} else {
+  if (!fs.existsSync(tempWav) || fs.statSync(tempWav).size === 0) {
+    throw new Error("لم ينتج xtts ملف صوتي صالح");
+  }
+  return tempWav;
+}
+
+function tryRunEdgeTts() {
   const voice = process.env.TTS_VOICE || "ar-SA-MajedNeural";
   const rate = process.env.TTS_RATE || "+12%";
   const pitch = process.env.TTS_PITCH || "-2Hz";
@@ -78,89 +174,115 @@ if (engine === "xtts") {
     ],
     { stdio: "inherit" }
   );
-  sourceAudio = tempMp3;
+  if (!fs.existsSync(tempMp3) || fs.statSync(tempMp3).size === 0) {
+    throw new Error("لم ينتج edge-tts ملف صوتي صالح");
+  }
+  return tempMp3;
 }
 
-execFileSync(
-  "ffmpeg",
-  [
-    "-y",
-    "-i",
-    sourceAudio,
-    "-af",
-    "silenceremove=start_periods=1:start_threshold=-45dB:detection=peak,loudnorm=I=-16:TP=-1.5:LRA=11",
-    "-ar",
-    "44100",
-    "-ac",
-    "1",
-    "-c:a",
-    "pcm_s16le",
-    outputWav,
-  ],
-  { stdio: "inherit" }
-);
+try {
+  if (requestedEngine === "xtts") {
+    try {
+      sourceAudio = tryRunXtts();
+    } catch (xttsErr) {
+      console.warn(`تعذر تشغيل xtts (${xttsErr.message})، التحويل إلى edge-tts...`);
+      sourceAudio = tryRunEdgeTts();
+    }
+  } else {
+    try {
+      sourceAudio = tryRunEdgeTts();
+    } catch (edgeErr) {
+      console.warn(`تعذر تشغيل edge-tts (${edgeErr.message})، محاولة xtts...`);
+      sourceAudio = tryRunXtts();
+    }
+  }
 
-for (const f of [tempMp3, tempWav, tempTxt]) {
-  if (fs.existsSync(f)) fs.unlinkSync(f);
+  execFileSync(
+    "ffmpeg",
+    [
+      "-y",
+      "-i",
+      sourceAudio,
+      "-af",
+      "silenceremove=start_periods=1:start_threshold=-45dB:detection=peak,loudnorm=I=-16:TP=-1.5:LRA=11",
+      "-ar",
+      "44100",
+      "-ac",
+      "1",
+      "-c:a",
+      "pcm_s16le",
+      outputWav,
+    ],
+    { stdio: "inherit" }
+  );
+
+  cleanupTempFiles();
+
+  const durationRaw = execFileSync(
+    "ffprobe",
+    [
+      "-v",
+      "error",
+      "-show_entries",
+      "format=duration",
+      "-of",
+      "default=noprint_wrappers=1:nokey=1",
+      outputWav,
+    ],
+    { encoding: "utf8" }
+  ).trim();
+
+  const durationSec = Math.max(1, Number(parseFloat(durationRaw || "10").toFixed(2)));
+  const fps = 30;
+  const totalFrames = Math.max(30, Math.ceil(durationSec * fps) + 15);
+
+  const weights =
+    cueTexts.length > 0
+      ? cueTexts.map((t) => Math.max(8, t.replace(/\s+/g, "").length))
+      : [1];
+  const weightSum = weights.reduce((a, b) => a + b, 0) || 1;
+
+  let frameCursor = 0;
+  const cuesTiming = weights.map((w, idx) => {
+    const isLast = idx === weights.length - 1;
+    const frames = isLast
+      ? Math.max(20, totalFrames - frameCursor)
+      : Math.max(20, Math.round((w / weightSum) * totalFrames));
+    const startFrame = frameCursor;
+    const endFrame = startFrame + frames;
+    frameCursor = endFrame;
+    return {
+      index: idx,
+      startFrame,
+      endFrame,
+      durationInFrames: frames,
+    };
+  });
+
+  fs.writeFileSync(
+    timingJson,
+    JSON.stringify(
+      {
+        durationSec,
+        fps,
+        totalFrames,
+        cuesTiming,
+        fallbackUsed: false,
+      },
+      null,
+      2
+    ),
+    "utf8"
+  );
+
+  const stats = fs.statSync(outputWav);
+  console.log(
+    `تم توليد ${outputWav} بنجاح (${(stats.size / 1024 / 1024).toFixed(2)} MB) — المدة الفعلية: ${durationSec} ثانية (${totalFrames} إطار)`
+  );
+} catch (err) {
+  writeFallbackSpeech(cueTexts, err.message);
+  const stats = fs.statSync(outputWav);
+  console.log(
+    `تم تجهيز ${outputWav} الاحتياطي (${(stats.size / 1024 / 1024).toFixed(2)} MB) لتفادي توقف خط الإنتاج.`
+  );
 }
-
-const durationRaw = execFileSync(
-  "ffprobe",
-  [
-    "-v",
-    "error",
-    "-show_entries",
-    "format=duration",
-    "-of",
-    "default=noprint_wrappers=1:nokey=1",
-    outputWav,
-  ],
-  { encoding: "utf8" }
-).trim();
-
-const durationSec = Number(parseFloat(durationRaw).toFixed(2));
-const fps = 30;
-const totalFrames = Math.max(30, Math.ceil(durationSec * fps) + 15);
-
-const weights =
-  cueTexts.length > 0
-    ? cueTexts.map((t) => Math.max(8, t.replace(/\s+/g, "").length))
-    : [1];
-const weightSum = weights.reduce((a, b) => a + b, 0) || 1;
-
-let frameCursor = 0;
-const cuesTiming = weights.map((w, idx) => {
-  const isLast = idx === weights.length - 1;
-  const frames = isLast
-    ? Math.max(20, totalFrames - frameCursor)
-    : Math.max(20, Math.round((w / weightSum) * totalFrames));
-  const startFrame = frameCursor;
-  const endFrame = startFrame + frames;
-  frameCursor = endFrame;
-  return {
-    index: idx,
-    startFrame,
-    endFrame,
-    durationInFrames: frames,
-  };
-});
-
-fs.writeFileSync(
-  timingJson,
-  JSON.stringify(
-    {
-      durationSec,
-      fps,
-      totalFrames,
-      cuesTiming,
-    },
-    null,
-    2
-  ),
-  "utf8"
-);
-
-const stats = fs.statSync(outputWav);
-console.log(
-  `تم توليد ${outputWav} بنجاح (${(stats.size / 1024 / 1024).toFixed(2)} MB) — المدة الفعلية: ${durationSec} ثانية (${totalFrames} إطار)`
-);
