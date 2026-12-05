@@ -12,9 +12,9 @@ on:
         required: false
         default: "full"
       auto_publish:
-        description: "نشر تلقائي على يوتيوب بعد الرندر (true أو false)"
+        description: "تفعيل خطوة الرفع الخاص لمراجعة المالك (true أو false)"
         required: false
-        default: "false"
+        default: "true"
 
 jobs:
   executive-run:
@@ -53,7 +53,6 @@ jobs:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-          YT_PRIVACY_STATUS: "public"
         run: node scripts/executive-director.mjs
 
       - name: Upload rendered video and director report
@@ -64,6 +63,8 @@ jobs:
           path: |
             out/output.mp4
             out/metadata.txt
+            out/thumbnail.jpg
             out/director-report.json
             out/publish-result.json
+            out/publisher-to-director.json
           if-no-files-found: ignore
