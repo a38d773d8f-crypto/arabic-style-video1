@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { healMediaAssets, diagnoseWithGemini } from "./tech-inspector.mjs";
 
 const repoRoot = process.cwd();
 const outDir = path.join(repoRoot, "out");
@@ -21,6 +22,7 @@ const report = {
   mode: modeArg,
   topic: topicArg || "تلقائي حسب خطة القناة",
   stages: [],
+  inspectorActions: [],
   ownerNotification: null,
   status: "started",
 };
@@ -34,8 +36,35 @@ function safeReadJson(filePath, fallback) {
   }
 }
 
-function runStep(name, agentName, command, args = [], extraEnv = {}) {
+function fileExists(relPath) {
+  return fs.existsSync(path.join(repoRoot, relPath));
+}
+
+async function runInspectorOnFailure(stepName, agentName, errorMessage) {
+  console.log(`🛠️ [الفاحص التقني] يتدخل لفحص عطل [${agentName}] في: ${stepName}`);
+  const healed = healMediaAssets();
+  report.inspectorActions.push({
+    step: stepName,
+    agent: agentName,
+    healed: healed.actions,
+  });
+
+  const diag = await diagnoseWithGemini(errorMessage, {
+    step: stepName,
+    agent: agentName,
+    mode: modeArg,
+    topic: topicArg,
+  });
+
+  if (diag?.diagnosis) {
+    console.log("📋 تقرير الفاحص التقني (ملخص):");
+    console.log(diag.diagnosis.slice(0, 1200));
+  }
+}
+
+async function runStep(name, agentName, command, args = [], extraEnv = {}, options = {}) {
   const stepStart = Date.now();
+  const retryOnce = Boolean(options.retryOnce);
   console.log(`\n==============================`);
   console.log(`👔 المدير التنفيذي يكلّف [${agentName}]: ${name}`);
   console.log(`==============================`);
@@ -56,6 +85,31 @@ function runStep(name, agentName, command, args = [], extraEnv = {}) {
     console.log(`✅ [${agentName}] أنهى المهمة (${elapsedSec} ثانية)`);
     return true;
   } catch (err) {
+    console.error(`❌ تعثر [${agentName}] في مهمة: ${name}`);
+    await runInspectorOnFailure(name, agentName, err.message);
+
+    if (retryOnce) {
+      console.log(`🔄 [الفاحص التقني] يعيد محاولة مهمة: ${name}`);
+      try {
+        execFileSync(command, args, {
+          stdio: "inherit",
+          env: { ...process.env, ...extraEnv },
+        });
+        const elapsedSec = Number(((Date.now() - stepStart) / 1000).toFixed(1));
+        report.stages.push({
+          step: name,
+          agent: agentName,
+          status: "healed_and_succeeded",
+          elapsedSec,
+          error: err.message,
+        });
+        console.log(`✅ نجحت [${name}] بعد تدخل الفاحص التقني (${elapsedSec} ثانية)`);
+        return true;
+      } catch (retryErr) {
+        err = retryErr;
+      }
+    }
+
     const elapsedSec = Number(((Date.now() - stepStart) / 1000).toFixed(1));
     report.stages.push({
       step: name,
@@ -64,18 +118,21 @@ function runStep(name, agentName, command, args = [], extraEnv = {}) {
       elapsedSec,
       error: err.message,
     });
-    console.error(`❌ تعثر [${agentName}] في مهمة: ${name}`);
     return false;
   }
 }
 
-function fileExists(relPath) {
-  return fs.existsSync(path.join(repoRoot, relPath));
-}
+// فحص استباقي لملفات الصوت والتوقيت قبل بدء التشغيل
+const preCheck = healMediaAssets();
+report.inspectorActions.push({
+  step: "فحص استباقي قبل التشغيل",
+  agent: "الفاحص التقني",
+  healed: preCheck.actions,
+});
 
 // 1) محلل يوتيوب
 if (fileExists("scripts/youtube-analyst.mjs")) {
-  runStep("تحليل البيانات واقتراح الأفكار", "محلل يوتيوب", "node", [
+  await runStep("تحليل البيانات واقتراح الأفكار", "محلل يوتيوب", "node", [
     "scripts/youtube-analyst.mjs",
   ]);
 } else {
@@ -100,7 +157,7 @@ if (fileExists("scripts/youtube-analyst.mjs")) {
 // 2) كاتب المحتوى
 if (modeArg === "full" || modeArg === "script-only") {
   if (fileExists("scripts/content-writer.mjs")) {
-    runStep(
+    await runStep(
       "كتابة السيناريو وتجهيز بيانات الحلقة والعنوان والوصف",
       "كاتب المحتوى",
       "node",
@@ -113,16 +170,27 @@ if (modeArg === "full" || modeArg === "script-only") {
 // 3) مولّد الصوت
 if (modeArg === "full" || modeArg === "render-only") {
   if (fileExists("scripts/generate-speech.mjs")) {
-    runStep("توليد المسار الصوتي وقياس المدة", "مولّد الصوت", "node", [
-      "scripts/generate-speech.mjs",
-    ]);
+    await runStep(
+      "توليد المسار الصوتي وقياس المدة",
+      "مولّد الصوت",
+      "node",
+      ["scripts/generate-speech.mjs"],
+      {},
+      { retryOnce: true }
+    );
   }
+  const postSpeechHeal = healMediaAssets();
+  report.inspectorActions.push({
+    step: "التحقق من ملفات الصوت بعد مولّد الصوت",
+    agent: "الفاحص التقني",
+    healed: postSpeechHeal.actions,
+  });
 }
 
 // 4) المونتير (رسوم 2D + صورة غلاف + رندر الفيديو)
 if (modeArg === "full" || modeArg === "render-only") {
   if (fileExists("scripts/generate-scene-images.mjs")) {
-    runStep("توليد رسومات 2D للمشاهد", "المونتير (الرسوم)", "node", [
+    await runStep("توليد رسومات 2D للمشاهد", "المونتير (الرسوم)", "node", [
       "scripts/generate-scene-images.mjs",
     ]);
     const scene1Img = path.join(publicDir, "scenes", "scene-1.jpg");
@@ -131,25 +199,34 @@ if (modeArg === "full" || modeArg === "render-only") {
     }
   }
 
-  runStep("رندر الفيديو النهائي out/output.mp4", "المونتير (الرندر)", "npx", [
-    "remotion",
-    "render",
-    "src/index.ts",
-    "HikayaAlImanStory",
-    "out/output.mp4",
-    "--codec",
-    "h264",
-  ]);
+  await runStep(
+    "رندر الفيديو النهائي out/output.mp4",
+    "المونتير (الرندر)",
+    "npx",
+    [
+      "remotion",
+      "render",
+      "src/index.ts",
+      "HikayaAlImanStory",
+      "out/output.mp4",
+      "--codec",
+      "h264",
+    ],
+    {},
+    { retryOnce: true }
+  );
 }
 
 // 5) الناشر (يرفع خاصاً ثم يبلغ المدير التنفيذي)
 if (publishFlag && (modeArg === "full" || modeArg === "publish-only")) {
   if (fileExists("scripts/youtube-publisher.mjs")) {
-    runStep(
+    await runStep(
       "رفع الفيديو بشكل خاص على يوتيوب وإبلاغ المدير التنفيذي",
       "الناشر",
       "node",
-      ["scripts/youtube-publisher.mjs"]
+      ["scripts/youtube-publisher.mjs"],
+      {},
+      { retryOnce: true }
     );
   }
 }
