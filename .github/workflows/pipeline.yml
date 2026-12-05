@@ -1,4 +1,4 @@
-name: Hikaya Executive Pipeline
+Name: Hikaya Executive Pipeline
 
 on:
   workflow_dispatch:
@@ -42,6 +42,16 @@ jobs:
 
       - name: Install project dependencies
         run: npm install
+
+      - name: Ensure speech assets exist before render
+        run: |
+          mkdir -p public
+          if [ ! -f public/speech.wav ]; then
+            ffmpeg -f lavfi -i anullsrc=r=44100:cl=mono -t 10 -q:a 9 -acodec pcm_s16le public/speech.wav -y
+          fi
+          if [ ! -f public/speech-timing.json ]; then
+            echo '{"durationInSeconds":10,"words":[],"segments":[]}' > public/speech-timing.json
+          fi
 
       - name: Run Executive Director
         env:
