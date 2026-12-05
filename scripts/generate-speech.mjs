@@ -9,6 +9,7 @@ const tempMp3 = path.join(publicDir, "_tts_temp.mp3");
 const tempWav = path.join(publicDir, "_tts_temp.wav");
 const tempTxt = path.join(publicDir, "_tts_text.txt");
 const outputWav = path.join(publicDir, "speech.wav");
+const timingJson = path.join(publicDir, "speech-timing.json");
 
 const fallbackStory = [
   "رجل قتل تسعة وتسعين نفسًا، فهل لتوبته باب؟",
@@ -19,6 +20,7 @@ const fallbackStory = [
 ].join(" ");
 
 let fullScript = fallbackStory;
+let cueTexts = [];
 
 if (fs.existsSync(propsPath)) {
   const rawTs = fs.readFileSync(propsPath, "utf8");
@@ -26,6 +28,7 @@ if (fs.existsSync(propsPath)) {
     m[1].trim()
   );
   if (textMatches.length > 0) {
+    cueTexts = textMatches;
     fullScript = textMatches.join(" ");
   } else {
     console.warn(
@@ -117,7 +120,48 @@ const durationRaw = execFileSync(
 ).trim();
 
 const durationSec = Number(parseFloat(durationRaw).toFixed(2));
+const fps = 30;
+const totalFrames = Math.max(30, Math.ceil(durationSec * fps));
+
+const weights =
+  cueTexts.length > 0
+    ? cueTexts.map((t) => Math.max(8, t.replace(/\s+/g, "").length))
+    : [1];
+const weightSum = weights.reduce((a, b) => a + b, 0) || 1;
+
+let frameCursor = 0;
+const cuesTiming = weights.map((w, idx) => {
+  const isLast = idx === weights.length - 1;
+  const frames = isLast
+    ? Math.max(15, totalFrames - frameCursor)
+    : Math.max(15, Math.round((w / weightSum) * totalFrames));
+  const startFrame = frameCursor;
+  const endFrame = startFrame + frames;
+  frameCursor = endFrame;
+  return {
+    index: idx,
+    startFrame,
+    endFrame,
+    durationInFrames: frames,
+  };
+});
+
+fs.writeFileSync(
+  timingJson,
+  JSON.stringify(
+    {
+      durationSec,
+      fps,
+      totalFrames,
+      cuesTiming,
+    },
+    null,
+    2
+  ),
+  "utf8"
+);
+
 const stats = fs.statSync(outputWav);
 console.log(
-  `تم توليد ${outputWav} بنجاح (${(stats.size / 1024 / 1024).toFixed(2)} MB) — المدة الفعلية: ${durationSec} ثانية`
+  `تم توليد ${outputWav} بنجاح (${(stats.size / 1024 / 1024).toFixed(2)} MB) — المدة الفعلية: ${durationSec} ثانية (${totalFrames} إطار)`
 );
