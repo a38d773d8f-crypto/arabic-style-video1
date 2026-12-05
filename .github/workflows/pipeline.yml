@@ -1,4 +1,4 @@
-Name: Hikaya Executive Pipeline
+name: Hikaya Executive Pipeline
 
 on:
   workflow_dispatch:
@@ -43,21 +43,12 @@ jobs:
       - name: Install project dependencies
         run: npm install
 
-      - name: Ensure speech assets exist before render
-        run: |
-          mkdir -p public
-          if [ ! -f public/speech.wav ]; then
-            ffmpeg -f lavfi -i anullsrc=r=44100:cl=mono -t 10 -q:a 9 -acodec pcm_s16le public/speech.wav -y
-          fi
-          if [ ! -f public/speech-timing.json ]; then
-            echo '{"durationInSeconds":10,"words":[],"segments":[]}' > public/speech-timing.json
-          fi
-
       - name: Run Executive Director
         env:
           TOPIC: ${{ github.event.inputs.topic }}
           RUN_MODE: ${{ github.event.inputs.run_mode }}
           AUTO_PUBLISH: ${{ github.event.inputs.auto_publish }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
           YT_CHANNEL_ID: ${{ secrets.YT_CHANNEL_ID }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
@@ -77,4 +68,6 @@ jobs:
             out/director-report.json
             out/publish-result.json
             out/publisher-to-director.json
+            out/inspector-report.json
+            out/inspector-report.txt
           if-no-files-found: ignore
