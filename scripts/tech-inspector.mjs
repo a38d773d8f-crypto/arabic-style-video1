@@ -122,7 +122,7 @@ export async function diagnoseWithGemini(errorText, contextInfo = {}) {
   ].join("\n");
 
   const endpoint =
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" +
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" +
     encodeURIComponent(apiKey);
 
   try {
@@ -176,9 +176,6 @@ export async function diagnoseWithGemini(errorText, contextInfo = {}) {
   }
 }
 
-// تشغيل مباشر من سطر الأوامر:
-// node scripts/tech-inspector.mjs heal
-// node scripts/tech-inspector.mjs diagnose "رسالة الخطأ"
 const mode = process.argv[2] || "heal";
 if (mode === "heal") {
   const res = healMediaAssets();
