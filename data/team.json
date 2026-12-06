@@ -7,7 +7,8 @@
       "role": "يحلل أداء القناة والمنافسين ويقترح الأفكار",
       "script": "scripts/youtube-analyst.mjs",
       "stage": 1,
-      "status": "idle"
+      "status": "idle",
+      "source": null
     },
     {
       "id": "director",
@@ -15,7 +16,8 @@
       "role": "يختار موضوع الحلقة وزاويتها",
       "script": "scripts/executive-director.mjs",
       "stage": 2,
-      "status": "idle"
+      "status": "idle",
+      "source": null
     },
     {
       "id": "writer",
@@ -23,7 +25,8 @@
       "role": "يكتب السكربت والمشاهد",
       "script": "scripts/content-writer.mjs",
       "stage": 3,
-      "status": "idle"
+      "status": "idle",
+      "source": null
     },
     {
       "id": "illustrator",
@@ -31,7 +34,8 @@
       "role": "يولّد صور المشاهد",
       "script": "scripts/generate-scene-images.mjs",
       "stage": 4,
-      "status": "idle"
+      "status": "idle",
+      "source": null
     },
     {
       "id": "narrator",
@@ -39,7 +43,8 @@
       "role": "يحوّل النص إلى صوت",
       "script": "scripts/generate-speech.mjs",
       "stage": 5,
-      "status": "idle"
+      "status": "idle",
+      "source": { "workflow": "Render Video", "step": "Generate speech.wav" }
     },
     {
       "id": "editor",
@@ -47,7 +52,8 @@
       "role": "يركّب الفيديو النهائي بـ Remotion",
       "script": "src/HikayaTemplate.tsx",
       "stage": 6,
-      "status": "idle"
+      "status": "idle",
+      "source": { "workflow": "Render Video", "step": "Render video" }
     },
     {
       "id": "inspector",
@@ -55,7 +61,8 @@
       "role": "يفحص الفيديو (الصوت والمدة والإطارات) قبل النشر",
       "script": "scripts/tech-inspector.mjs",
       "stage": 7,
-      "status": "idle"
+      "status": "idle",
+      "source": null
     },
     {
       "id": "publisher",
@@ -63,7 +70,8 @@
       "role": "يرفع الفيديو إلى يوتيوب",
       "script": "scripts/youtube-publisher.mjs",
       "stage": 8,
-      "status": "idle"
+      "status": "idle",
+      "source": null
     }
   ]
 }
