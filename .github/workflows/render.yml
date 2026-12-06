@@ -11,6 +11,7 @@ on:
       - "package.json"
       - ".github/workflows/render.yml"
   workflow_dispatch:
+
 jobs:
   render:
     runs-on: ubuntu-latest
@@ -65,10 +66,14 @@ jobs:
       - name: Render video
         run: npx remotion render src/index.ts HikayaAlImanStory out/output.mp4 --codec h264
 
+      - name: Trim empty tail
+        run: node scripts/trim-video.mjs out/output.mp4
+
       - name: Upload rendered video
         uses: actions/upload-artifact@v4
         with:
           name: hikaya-video
           path: out/output.mp4
+
       - name: Inspect video
         run: node scripts/inspect-video.mjs out/output.mp4
