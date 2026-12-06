@@ -1,360 +1,128 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const repoRoot = process.cwd();
-const outDir = path.join(repoRoot, "out");
-const analyticsDir = path.join(repoRoot, "analytics");
-const publicDir = path.join(repoRoot, "public");
+const ROOT_DIR = process.cwd();
+const OUT_DIR = path.join(ROOT_DIR, "out");
+const STUDIO_DIR = path.join(OUT_DIR, "studio-export");
 
-fs.mkdirSync(outDir, { recursive: true });
-fs.mkdirSync(analyticsDir, { recursive: true });
-
-const videoPath = path.join(outDir, "output.mp4");
-const metadataPath = path.join(outDir, "metadata.txt");
-const publishResultPath = path.join(outDir, "publish-result.json");
-const publisherNoticePath = path.join(outDir, "publisher-to-director.json");
-const historyPath = path.join(analyticsDir, "episodes-history.json");
-
-const thumbnailCandidates = [
-  path.join(outDir, "thumbnail.jpg"),
-  path.join(outDir, "thumbnail.png"),
-  path.join(publicDir, "thumbnail.jpg"),
-  path.join(publicDir, "scenes", "scene-1.jpg"),
-];
-
-function safeReadJson(filePath, fallback) {
-  try {
-    if (!fs.existsSync(filePath)) return fallback;
-    return JSON.parse(fs.readFileSync(filePath, "utf8"));
-  } catch {
-    return fallback;
+function ensureDir(dirPath) {
+  if (!fs.existsSync(dirPath)) {
+    fs.mkdirSync(dirPath, { recursive: true });
   }
 }
 
-function findThumbnailPath() {
-  for (const candidate of thumbnailCandidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
+function findRenderedVideo() {
+  const candidates = [
+    path.join(OUT_DIR, "output.mp4"),
+    path.join(ROOT_DIR, "output.mp4"),
+  ];
+
+  for (const filePath of candidates) {
+    if (fs.existsSync(filePath) && fs.statSync(filePath).size > 0) {
+      return filePath;
     }
   }
+
+  if (fs.existsSync(OUT_DIR)) {
+    const files = fs.readdirSync(OUT_DIR);
+    const mp4File = files.find((f) => f.toLowerCase().endsWith(".mp4"));
+    if (mp4File) {
+      const fullPath = path.join(OUT_DIR, mp4File);
+      if (fs.statSync(fullPath).size > 0) {
+        return fullPath;
+      }
+    }
+  }
+
   return null;
 }
 
-function buildSeoPackage(rawText) {
-  const lines = (rawText || "").split(/\r?\n/);
-  let title = "حكاية جديدة ✨ #حكايا_الإيمان";
-  const descLines = [];
-  let inDesc = false;
-
-  for (const line of lines) {
-    if (line.startsWith("TITLE:")) {
-      title = line.replace("TITLE:", "").trim() || title;
-    } else if (line.trim() === "DESCRIPTION:") {
-      inDesc = true;
-    } else if (inDesc) {
-      descLines.push(line);
-    }
-  }
-
-  let description = descLines.join("\n").trim();
-
-  const requiredHashtags = [
-    "#حكايا_الإيمان",
-    "#قصص_الأنبياء",
-    "#القرآن",
-    "#الصبر",
-    "#حسن_الظن_بالله",
-    "#راحة_القلب",
-    "#Shorts",
-  ];
-
-  if (!description) {
-    description = [
-      title,
-      "",
-      "قصة مؤثرة من سلسلة حكايا الإيمان تلامس القلب وتجدد اليقين بالله.",
-      "اكتب الحمد لله إن أراح هذا قلبك، واشترك لتصلك حكاية جديدة.",
-    ].join("\n");
-  }
-
-  const missingTags = requiredHashtags.filter(
-    (tag) => !description.includes(tag)
-  );
-  if (missingTags.length > 0) {
-    description = `${description}\n\n${missingTags.join(" ")}`.trim();
-  }
-
-  const dynamicWords = title
-    .replace(/[#@✨🤍🌊🌿🔥•·،.؟!:\-—()]/g, " ")
-    .split(/\s+/)
-    .map((w) => w.trim())
-    .filter((w) => w.length >= 2);
-
-  const tags = Array.from(
-    new Set([
-      "حكايا الإيمان",
-      "قصص الأنبياء",
-      "قصص إسلامية",
-      "القرآن الكريم",
-      "الصبر والفرج",
-      "حسن الظن بالله",
-      "راحة القلب",
-      "مواعظ",
-      "تطوير الذات",
-      "Shorts",
-      ...dynamicWords,
-    ])
-  ).slice(0, 25);
+function buildMetadata(videoPath, extraMeta = {}) {
+  const stats = fs.statSync(videoPath);
+  const sizeMB = (stats.size / (1024 * 1024)).toFixed(2);
+  const title =
+    String(extraMeta.title || process.env.VIDEO_TITLE || "").trim() ||
+    "حكاية الإيمان — حلقة جاهزة للنشر";
+  const description =
+    String(extraMeta.description || process.env.VIDEO_DESCRIPTION || "").trim() ||
+    "تم تجهيز الفيديو محلياً للاستوديو دون الحاجة لمصادقة يوتيوب.";
 
   return {
-    title: title.slice(0, 95),
-    description: description.slice(0, 4800),
-    tags,
+    mode: "device-studio-export",
+    status: "ready_for_download",
+    sourceVideoPath: path.relative(ROOT_DIR, videoPath),
+    studioExportPath: path.relative(
+      ROOT_DIR,
+      path.join(STUDIO_DIR, "hikaya-studio-ready.mp4")
+    ),
+    fileSizeMB: Number(sizeMB),
+    recommendedPrivacy: "Private",
+    title,
+    description,
+    preparedAt: new Date().toISOString(),
   };
 }
 
-async function getAccessToken(clientId, clientSecret, refreshToken) {
-  const params = new URLSearchParams({
-    client_id: clientId,
-    refresh_token: refreshToken,
-    grant_type: "refresh_token",
-  });
-  if (clientSecret) {
-    params.set("client_secret", clientSecret);
-  }
+export async function publishToDeviceStudio(extraMeta = {}) {
+  ensureDir(OUT_DIR);
+  ensureDir(STUDIO_DIR);
 
-  const res = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: params,
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`فشل تجديد Access Token: ${res.status} — ${errText}`);
-  }
-
-  const data = await res.json();
-  if (!data.access_token) {
-    throw new Error("لم يتم استلام access_token من Google OAuth.");
-  }
-  return data.access_token;
-}
-
-async function uploadVideoPrivate({
-  accessToken,
-  videoBuffer,
-  title,
-  description,
-  tags,
-}) {
-  const metadataPayload = {
-    snippet: {
-      title,
-      description,
-      tags,
-      categoryId: "27",
-      defaultLanguage: "ar",
-      defaultAudioLanguage: "ar",
-    },
-    status: {
-      privacyStatus: "private",
-      selfDeclaredMadeForKids: false,
-    },
-  };
-
-  const initRes = await fetch(
-    "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json; charset=UTF-8",
-        "X-Upload-Content-Type": "video/mp4",
-        "X-Upload-Content-Length": String(videoBuffer.length),
-      },
-      body: JSON.stringify(metadataPayload),
-    }
-  );
-
-  if (!initRes.ok) {
-    const errText = await initRes.text();
-    throw new Error(
-      `فشل تهيئة رفع الفيديو ليوتيوب: ${initRes.status} — ${errText}`
-    );
-  }
-
-  const uploadUrl = initRes.headers.get("location");
-  if (!uploadUrl) {
-    throw new Error("لم يتم استلام رابط الرفع من يوتيوب.");
-  }
-
-  const uploadRes = await fetch(uploadUrl, {
-    method: "PUT",
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "Content-Type": "video/mp4",
-      "Content-Length": String(videoBuffer.length),
-    },
-    body: videoBuffer,
-  });
-
-  if (!uploadRes.ok) {
-    const errText = await uploadRes.text();
-    throw new Error(
-      `فشل رفع ملف الفيديو إلى يوتيوب: ${uploadRes.status} — ${errText}`
-    );
-  }
-
-  return await uploadRes.json();
-}
-
-async function uploadThumbnail({ accessToken, videoId, thumbPath }) {
-  if (!videoId || !thumbPath || !fs.existsSync(thumbPath)) {
-    return { uploaded: false, reason: "لا توجد صورة غلاف مرفقة" };
-  }
-
-  const ext = path.extname(thumbPath).toLowerCase();
-  const mimeType = ext === ".png" ? "image/png" : "image/jpeg";
-  const thumbBuffer = fs.readFileSync(thumbPath);
-
-  const res = await fetch(
-    `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(
-      videoId
-    )}`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": mimeType,
-        "Content-Length": String(thumbBuffer.length),
-      },
-      body: thumbBuffer,
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
+  const sourceVideo = findRenderedVideo();
+  if (!sourceVideo) {
+    const msg =
+      "[الناشر] لم يتم العثور على ملف فيديو جاهز (out/output.mp4) لتجهيزه للاستوديو.";
+    console.error(msg);
     return {
-      uploaded: false,
-      reason: `تعذر تعيين صورة الغلاف تلقائياً (${res.status}): ${errText}`,
+      ok: false,
+      error: msg,
     };
   }
 
-  return { uploaded: true, file: path.basename(thumbPath) };
-}
+  const targetVideo = path.join(STUDIO_DIR, "hikaya-studio-ready.mp4");
+  fs.copyFileSync(sourceVideo, targetVideo);
 
-async function main() {
-  console.log("🚀 [الناشر] بدأ تجهيز الفيديو ورفعه كمسودة خاصة (Private)...");
-
-  if (!fs.existsSync(videoPath)) {
-    throw new Error(
-      "ملف الفيديو out/output.mp4 غير موجود؛ يجب تشغيل المونتير أولاً."
-    );
-  }
-
-  const rawMeta = fs.existsSync(metadataPath)
-    ? fs.readFileSync(metadataPath, "utf8")
-    : "";
-  const seo = buildSeoPackage(rawMeta);
-  const videoBuffer = fs.readFileSync(videoPath);
-  const thumbPath = findThumbnailPath();
-
-  const clientId = (process.env.YT_CLIENT_ID || "").trim();
-  const clientSecret = (process.env.YT_CLIENT_SECRET || "").trim();
-  const refreshToken = (process.env.YT_REFRESH_TOKEN || "").trim();
-
-  if (!clientId || !refreshToken) {
-    throw new Error(
-      "مفاتيح الرفع ناقصة: يجب ضبط YT_CLIENT_ID و YT_REFRESH_TOKEN في GitHub Secrets."
-    );
-  }
-
-  console.log(`📤 جاري رفع الفيديو بشكل خاص (Private): ${seo.title}`);
-  const accessToken = await getAccessToken(clientId, clientSecret, refreshToken);
-  const ytVideo = await uploadVideoPrivate({
-    accessToken,
-    videoBuffer,
-    title: seo.title,
-    description: seo.description,
-    tags: seo.tags,
-  });
-
-  const videoId = ytVideo?.id || "";
-  if (!videoId) {
-    throw new Error("تم إرسال الرفع لكن لم يرجع يوتيوب معرّف الفيديو (videoId).");
-  }
-
-  const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
-  const shortsUrl = `https://youtube.com/shorts/${videoId}`;
-
-  const thumbResult = await uploadThumbnail({
-    accessToken,
-    videoId,
-    thumbPath,
-  });
-
-  const publishResult = {
-    publishedAt: new Date().toISOString(),
-    status: "uploaded_private_awaiting_review",
-    privacyStatus: "private",
-    videoId,
-    watchUrl,
-    shortsUrl,
-    title: seo.title,
-    tagsCount: seo.tags.length,
-    thumbnail: thumbResult,
-  };
-
+  const metadata = buildMetadata(targetVideo, extraMeta);
   fs.writeFileSync(
-    publishResultPath,
-    JSON.stringify(publishResult, null, 2),
+    path.join(STUDIO_DIR, "publish-info.json"),
+    JSON.stringify(metadata, null, 2),
     "utf8"
   );
 
-  const noticeToDirector = {
-    from: "الناشر",
-    to: "المدير التنفيذي",
-    completed: true,
-    privacyStatus: "private",
-    videoId,
-    watchUrl,
-    shortsUrl,
-    title: seo.title,
-    thumbnailUploaded: thumbResult.uploaded,
-    message: `تم رفع الفيديو (${seo.title}) على يوتيوب بشكل خاص (Private) مع العنوان والوصف والهشتاغات والكلمات المفتاحية${
-      thumbResult.uploaded ? " وصورة الغلاف" : ""
-    }، وهو جاهز لمراجعة المستخدم قبل قرار النشر العام.`,
+  const txtSummary = [
+    "جاهز للحفظ في استوديو الجهاز",
+    `المسار المصدري: ${metadata.sourceVideoPath}`,
+    `نسخة الاستوديو: ${metadata.studioExportPath}`,
+    `الحجم: ${metadata.fileSizeMB} MB`,
+    `العنوان المقترح: ${metadata.title}`,
+    `حالة النشر المقترحة: ${metadata.recommendedPrivacy}`,
+    "طريقة الحفظ من الجوال: افتح ملخص التشغيل في GitHub Actions -> نزّل Artifacts -> احفظ ملف .mp4 في الاستوديو.",
+  ].join("\n");
+
+  fs.writeFileSync(path.join(STUDIO_DIR, "publish-info.txt"), txtSummary, "utf8");
+
+  console.log("✅ [الناشر] تم تجهيز الفيديو للاستوديو بنجاح وتجاوز مصادقة OAuth.");
+  console.log(`📁 ملف الاستوديو: ${metadata.studioExportPath} (${metadata.fileSizeMB} MB)`);
+  console.log("📲 لتحميله إلى استوديو الجوال: نزّل ملفات Artifacts من صفحة التشغيل في GitHub Actions ثم احفظ الفيديو في الاستوديو.");
+
+  return {
+    ok: true,
+    ...metadata,
   };
-
-  fs.writeFileSync(
-    publisherNoticePath,
-    JSON.stringify(noticeToDirector, null, 2),
-    "utf8"
-  );
-
-  const history = safeReadJson(historyPath, { episodes: [] });
-  if (history.episodes.length > 0) {
-    history.episodes[0].uploadedPrivateAt = publishResult.publishedAt;
-    history.episodes[0].privacyStatus = "private";
-    history.episodes[0].youtubeUrl = shortsUrl || watchUrl;
-    fs.writeFileSync(historyPath, JSON.stringify(history, null, 2), "utf8");
-  }
-
-  console.log("✅ [الناشر] تم الرفع الخاص وإبلاغ المدير التنفيذي بنجاح.");
-  console.log(`🆔 معرّف الفيديو (Video ID): ${videoId}`);
-  console.log(`🔗 رابط المراجعة الخاص: ${shortsUrl}`);
 }
 
-main().catch((err) => {
-  console.error(`❌ تعذر النشر: ${err.message}`);
-  process.exit(1);
-});
-const clientId = (process.env.YT_CLIENT_ID || "").trim();
-const maskedClientId =
-  clientId.length > 16
-    ? `${clientId.slice(0, 10)}...${clientId.slice(-10)}`
-    : "(فارغ أو قصير)";
-console.log(
-  `🔐 [الناشر] معرف العميل المستخدم: ${maskedClientId} (الطول: ${clientId.length})`
-);
+export async function publishVideo(options = {}) {
+  return publishToDeviceStudio(options);
+}
+
+export default publishToDeviceStudio;
+
+const isDirectRun =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
+
+if (isDirectRun) {
+  const result = await publishToDeviceStudio();
+  if (!result.ok) {
+    process.exit(1);
+  }
+}
