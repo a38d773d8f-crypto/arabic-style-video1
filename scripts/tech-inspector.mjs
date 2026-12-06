@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import crypto from "node:crypto";
 import { execSync } from "node:child_process";
 
 const ROOT_DIR = process.cwd();
@@ -102,7 +101,6 @@ async function upsertGitHubSecret(secretName, secretValue) {
     };
   }
 
-  // تشفير القيمة باستخدام libsodium عبر sodium-native أو openssl احتياطي
   let encryptedBase64 = "";
   try {
     const sodiumMod = await import("sodium-native");
@@ -306,6 +304,81 @@ export function healMediaAssets() {
   return { ok: true, actions };
 }
 
+export async function diagnoseWithGemini(errorText, contextInfo = {}) {
+  ensureDir(OUT_DIR);
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
+  const cleanError = String(errorText || "لم يتم تمرير نص خطأ").slice(0, 4000);
+
+  const report = {
+    timestamp: new Date().toISOString(),
+    errorSummary: cleanError,
+    context: contextInfo,
+    usedGemini: false,
+    diagnosis: "",
+    fixSteps: [],
+  };
+
+  if (!apiKey) {
+    report.diagnosis =
+      "تشخيص الفاحص التقني: تحقق من مطابقة YT_CLIENT_ID وYT_CLIENT_SECRET وYT_REFRESH_TOKEN في GitHub Secrets، ومن تصدير جميع الدوال المطلوبة بين السكربتات.";
+    report.fixSteps = [
+      "راجع ملف out/secrets-audit-report.md للتحقق من حالة الأسرار.",
+      "حدّث YT_REFRESH_TOKEN برمز تفويض جديد إذا ظهر 401 أو invalid_client أو unauthorized_client.",
+    ];
+  } else {
+    try {
+      const endpoint =
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" +
+        encodeURIComponent(apiKey);
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  text: `حلّل الخطأ التالي بإيجاز ووضوح واذكر السبب المباشر والحل العملي:\n${cleanError}\nالسياق:\n${JSON.stringify(
+                    contextInfo
+                  )}`,
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      const data = await response.json();
+      if (response.ok) {
+        report.usedGemini = true;
+        report.diagnosis =
+          data?.candidates?.[0]?.content?.parts
+            ?.map((p) => p?.text || "")
+            .join("\n")
+            .trim() || "تم إتمام التحليل.";
+      } else {
+        report.diagnosis = `تعذر استدعاء Gemini (${response.status}): ${
+          data?.error?.message || "خطأ غير معروف"
+        }`;
+      }
+    } catch (err) {
+      report.diagnosis = `فشل الاتصال بـ Gemini: ${err.message}`;
+    }
+  }
+
+  fs.writeFileSync(
+    path.join(OUT_DIR, "inspector-report.json"),
+    JSON.stringify(report, null, 2),
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(OUT_DIR, "inspector-report.txt"),
+    `${report.diagnosis}\n`,
+    "utf8"
+  );
+
+  return report;
+}
+
 export async function exchangeAuthCodeForTokens(authCode, customClientId) {
   ensureDir(OUT_DIR);
   const code = String(authCode || "").trim();
@@ -388,13 +461,16 @@ if (mode === "heal") {
 } else if (mode === "audit-secrets") {
   await auditAndSyncSecrets();
 } else if (mode === "sync-secrets") {
-  // تمرير القيم عبر متغيرات البيئة: SYNC_YT_CLIENT_ID, SYNC_YT_CLIENT_SECRET, SYNC_YT_REFRESH_TOKEN, SYNC_GEMINI_API_KEY
   await auditAndSyncSecrets({
     YT_CLIENT_ID: process.env.SYNC_YT_CLIENT_ID,
     YT_CLIENT_SECRET: process.env.SYNC_YT_CLIENT_SECRET,
     YT_REFRESH_TOKEN: process.env.SYNC_YT_REFRESH_TOKEN,
     GEMINI_API_KEY: process.env.SYNC_GEMINI_API_KEY,
   });
+} else if (mode === "diagnose") {
+  const errArg = process.argv.slice(3).join(" ");
+  const res = await diagnoseWithGemini(errArg);
+  console.log(res.diagnosis);
 } else if (mode === "exchange-code") {
   const codeArg = process.argv[3] || "";
   const clientIdArg = process.argv[4] || "";
