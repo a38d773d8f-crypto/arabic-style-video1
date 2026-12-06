@@ -298,15 +298,171 @@ export function healMediaAssets() {
   return { ok: problems.length === 0, actions, problems };
 }
 
+// ═════════════════════════════════════════════════════════════
+//  الإصلاح الذاتي: قائمة بيضاء ثابتة فقط. لا يُنفَّذ أي أمر من اقتراح Gemini أبداً.
+// ═════════════════════════════════════════════════════════════
+const sh = {
+  run: (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: "utf8", ...opts }),
+};
+export const __test = { sh };
+
+const SECRET_ENV_NAMES = [
+  "GEMINI_API_KEY", "GOOGLE_API_KEY", "YT_API_KEY",
+  "YT_CLIENT_ID", "YT_CLIENT_SECRET", "YT_REFRESH_TOKEN",
+];
+
+export function scrub(text) {
+  let s = String(text ?? "");
+  for (const k of SECRET_ENV_NAMES) {
+    const v = String(process.env[k] || "").trim();
+    if (v.length >= 6) s = s.split(v).join("●●●●");
+  }
+  return s;
+}
+
+function commandExists(name) {
+  const r = sh.run("which", [name]);
+  return r.status === 0 && Boolean(String(r.stdout || "").trim());
+}
+
+function addPythonUserBinToPath() {
+  const r = sh.run("python3", ["-m", "site", "--user-base"]);
+  const base = String(r.stdout || "").trim();
+  if (r.status === 0 && base) {
+    const bin = path.join(base, "bin");
+    const parts = String(process.env.PATH || "").split(path.delimiter);
+    if (!parts.includes(bin)) process.env.PATH = `${bin}${path.delimiter}${process.env.PATH || ""}`;
+  }
+}
+
+function pipInstall(pkg) {
+  const base = ["-m", "pip", "install", "--quiet", "--disable-pip-version-check"];
+  let r = sh.run("python3", [...base, pkg]);
+  if (r.status !== 0 && /externally-managed/i.test(`${r.stderr || ""}${r.stdout || ""}`)) {
+    r = sh.run("python3", [...base, "--break-system-packages", pkg]);
+  }
+  return r.status === 0;
+}
+
+function installEdgeTts() {
+  if (commandExists("edge-tts")) return { ok: true, changed: false, note: "edge-tts موجود." };
+  const installed = pipInstall("edge-tts");
+  addPythonUserBinToPath();
+  if (installed && commandExists("edge-tts")) {
+    return { ok: true, changed: true, note: "ثُبّت edge-tts (محرك الصوت الاحتياطي)." };
+  }
+  return {
+    ok: false,
+    changed: false,
+    note: "تعذر تثبيت edge-tts (تحقق من اتصال المشغّل بالإنترنت أو من pip).",
+  };
+}
+
+function installFfmpeg() {
+  if (commandExists("ffmpeg") && commandExists("ffprobe")) {
+    return { ok: true, changed: false, note: "ffmpeg موجود." };
+  }
+  const useSudo = commandExists("sudo");
+  if (!useSudo && !commandExists("apt-get")) {
+    return { ok: false, changed: false, note: "ffmpeg غير مثبّت ولا يمكن تثبيته تلقائياً هنا." };
+  }
+  const apt = (args) =>
+    useSudo ? sh.run("sudo", ["-n", "apt-get", ...args]) : sh.run("apt-get", args);
+  apt(["update", "-y"]);
+  const r = apt(["install", "-y", "ffmpeg"]);
+  if (r.status === 0 && commandExists("ffmpeg")) {
+    return { ok: true, changed: true, note: "ثُبّت ffmpeg." };
+  }
+  return { ok: false, changed: false, note: "تعذر تثبيت ffmpeg تلقائياً." };
+}
+
+// فحص استباقي قبل التشغيل: يجهّز الأدوات الناقصة بدل انتظار الفشل
+export function preflight() {
+  ensureDir(PUBLIC_DIR);
+  ensureDir(OUT_DIR);
+  const actions = [];
+  const problems = [];
+
+  const ff = installFfmpeg();
+  if (!ff.ok) problems.push(ff.note);
+  else if (ff.changed) actions.push(ff.note);
+
+  const hasXtts = sh.run("python3", ["-c", "import TTS"]).status === 0;
+  const hasEdge = commandExists("edge-tts");
+  if (!hasEdge) {
+    const e = installEdgeTts();
+    if (e.ok) actions.push(e.note);
+    else problems.push(e.note);
+  }
+  const engines = [hasXtts && "XTTS", commandExists("edge-tts") && "edge-tts"].filter(Boolean);
+  if (engines.length) actions.push(`محركات الصوت المتاحة: ${engines.join(" + ")}.`);
+  else problems.push("لا يوجد أي محرك صوت متاح.");
+
+  problems.forEach((p) => console.warn("⛔ [الفاحص التقني] " + p));
+  return { ok: problems.length === 0, actions, problems };
+}
+
+// ───────────── اختيار نموذج Gemini المتاح ─────────────
+let cachedGeminiModel = null;
+
+export function pickGeminiModel(models, { prefer = "lite" } = {}) {
+  // الافتراضي: فئة lite لأنها الأكثر إتاحة في الباقة المجانية للحسابات الجديدة.
+  const generative = (models || []).filter((m) =>
+    (m.supportedGenerationMethods || []).includes("generateContent")
+  );
+  const names = generative.map((m) => String(m.name || "").replace(/^models\//, ""));
+  let cands = names.filter((n) => /^gemini-[\d.]+-flash(-lite)?$/.test(n));
+  if (!cands.length) {
+    cands = names.filter(
+      (n) => /flash/.test(n) && !/(preview|exp|thinking|image|tts|live|audio|vision)/.test(n)
+    );
+  }
+  if (!cands.length) return null;
+  const lite = cands.filter((n) => /lite/.test(n));
+  const regular = cands.filter((n) => !/lite/.test(n));
+  const pool =
+    prefer === "lite" ? (lite.length ? lite : regular) : (regular.length ? regular : lite);
+  const ver = (n) => parseFloat((n.match(/gemini-([\d.]+)-/) || [])[1]) || 0;
+  pool.sort((a, b) => ver(b) - ver(a));
+  return pool[0];
+}
+
+export async function resolveGeminiModel({ force = false, prefer = "lite" } = {}) {
+  if (!force && process.env.GEMINI_MODEL) return process.env.GEMINI_MODEL;
+  if (!force && cachedGeminiModel) return cachedGeminiModel;
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
+  const fallback = "gemini-flash-latest";
+  if (!apiKey) return fallback;
+  try {
+    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", {
+      headers: { "x-goog-api-key": apiKey },
+    });
+    const data = await res.json();
+    const picked = res.ok ? pickGeminiModel(data.models, { prefer }) : null;
+    if (picked) {
+      cachedGeminiModel = picked;
+      process.env.GEMINI_MODEL = picked;
+      console.log(`🔎 [الفاحص التقني] نموذج Gemini المختار: ${picked}`);
+      return picked;
+    }
+  } catch {
+    // نستخدم البديل
+  }
+  return fallback;
+}
+
 export async function diagnoseWithGemini(errorText, contextInfo = {}) {
   ensureDir(OUT_DIR);
   const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
-  const cleanError = String(errorText || "لم يتم تمرير نص خطأ").slice(0, 4000);
+  const cleanError = scrub(String(errorText || "لم يتم تمرير نص خطأ")).slice(0, 4000);
+  const writeFiles = !contextInfo.skipReportFiles;
+  const ctx = { ...contextInfo };
+  delete ctx.skipReportFiles;
 
   const report = {
     timestamp: new Date().toISOString(),
     errorSummary: cleanError,
-    context: contextInfo,
+    context: ctx,
     usedGemini: false,
     diagnosis: "",
     fixSteps: [],
@@ -314,63 +470,169 @@ export async function diagnoseWithGemini(errorText, contextInfo = {}) {
 
   if (!apiKey) {
     report.diagnosis =
-      "تشخيص الفاحص التقني: تحقق من مطابقة YT_CLIENT_ID وYT_CLIENT_SECRET وYT_REFRESH_TOKEN في GitHub Secrets، ومن تصدير جميع الدوال المطلوبة بين السكربتات.";
-    report.fixSteps = [
-      "راجع ملف out/secrets-audit-report.md للتحقق من حالة الأسرار.",
-      "حدّث YT_REFRESH_TOKEN برمز تفويض جديد إذا ظهر 401 أو invalid_client أو unauthorized_client.",
-    ];
+      "تشخيص الفاحص التقني: لا يوجد GEMINI_API_KEY، لذلك لا تشخيص بالذكاء الاصطناعي. راجع رسالة الخطأ في السجل.";
+    report.fixSteps = ["أضف GEMINI_API_KEY في GitHub Secrets لتفعيل التشخيص الذكي."];
   } else {
-    try {
-      const endpoint =
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" +
-        encodeURIComponent(apiKey);
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                {
-                  text: `حلّل الخطأ التالي بإيجاز ووضوح واذكر السبب المباشر والحل العملي:\n${cleanError}\nالسياق:\n${JSON.stringify(
-                    contextInfo
-                  )}`,
-                },
-              ],
-            },
-          ],
-        }),
-      });
-      const data = await response.json();
-      if (response.ok) {
-        report.usedGemini = true;
-        report.diagnosis =
-          data?.candidates?.[0]?.content?.parts
-            ?.map((p) => p?.text || "")
-            .join("\n")
-            .trim() || "تم إتمام التحليل.";
-      } else {
+    const prompt =
+      "أنت فاحص تقني لخط إنتاج فيديوهات. حلّل الخطأ التالي في 4 أسطر على الأكثر بالعربية: السبب المباشر ثم الحل العملي. " +
+      "لا تقترح حذف ملفات ولا أوامر خطرة.\n" +
+      `${cleanError}\nالسياق:\n${JSON.stringify(ctx)}`;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const model = await resolveGeminiModel({ force: attempt === 2 });
+        const response = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+            body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+          }
+        );
+        const data = await response.json();
+        if (response.ok) {
+          report.usedGemini = true;
+          report.diagnosis =
+            data?.candidates?.[0]?.content?.parts?.map((p) => p?.text || "").join("\n").trim() ||
+            "تم إتمام التحليل.";
+          break;
+        }
         report.diagnosis = `تعذر استدعاء Gemini (${response.status}): ${
           data?.error?.message || "خطأ غير معروف"
         }`;
+        if (response.status !== 404) break; // 404 = نموذج متوقف: نعيد الاختيار مرة واحدة
+      } catch (err) {
+        report.diagnosis = `فشل الاتصال بـ Gemini: ${err.message}`;
+        break;
       }
-    } catch (err) {
-      report.diagnosis = `فشل الاتصال بـ Gemini: ${err.message}`;
     }
   }
 
-  fs.writeFileSync(
-    path.join(OUT_DIR, "inspector-report.json"),
-    JSON.stringify(report, null, 2),
-    "utf8"
-  );
-  fs.writeFileSync(
-    path.join(OUT_DIR, "inspector-report.txt"),
-    `${report.diagnosis}\n`,
-    "utf8"
-  );
-
+  report.diagnosis = scrub(report.diagnosis);
+  if (writeFiles) {
+    fs.writeFileSync(path.join(OUT_DIR, "inspector-report.json"), JSON.stringify(report, null, 2), "utf8");
+    fs.writeFileSync(path.join(OUT_DIR, "inspector-report.txt"), `${report.diagnosis}\n`, "utf8");
+  }
   return report;
+}
+
+// ───────────── تصنيف العطل وإصلاحه ─────────────
+export function classifyError(errorText, stageId = "") {
+  const t = String(errorText || "");
+  if (/(no longer available|is not found for API version|models\/[\w.\-]+ (is )?not found)/i.test(t) && /gemini|models\//i.test(t))
+    return "gemini_model_gone";
+  if (/spawnSync (ffmpeg|ffprobe) ENOENT|(ffmpeg|ffprobe): command not found/i.test(t)) return "ffmpeg_missing";
+  if (/spawnSync edge-tts ENOENT|edge-tts: command not found/i.test(t)) return "no_tts_engine";
+  if (stageId === "render" && /(speech\.wav|speech-timing\.json)/i.test(t) && /(404|not found|ENOENT)/i.test(t))
+    return "render_assets_missing";
+  if (stageId === "speech" && /xtts|TTS/.test(t)) return "xtts_failed";
+  return "unknown";
+}
+
+const KIND_TEXT = {
+  gemini_model_gone: "نموذج Gemini المستخدم متوقف عند Google.",
+  ffmpeg_missing: "أداة ffmpeg غير مثبّتة على المشغّل.",
+  no_tts_engine: "لا يوجد محرك صوت (edge-tts) على المشغّل.",
+  render_assets_missing: "الرندر لم يجد ملف الصوت أو التوقيت لأن مرحلة الصوت لم تنجح.",
+  xtts_failed: "فشل محرك XTTS (يحتاج مكتبة TTS وملف المرجع الصوتي).",
+  unknown: "عطل غير معروف.",
+};
+
+export async function healStage({ stageId, agent, step, error }) {
+  const text = scrub(error);
+  const kind = classifyError(text, stageId);
+  const result = {
+    stageId, agent, step, kind,
+    error: text.slice(0, 600),
+    diagnosis: KIND_TEXT[kind],
+    actions: [],
+    retry: false,
+    rerun: null,
+    manual: "",
+  };
+
+  if (kind === "gemini_model_gone") {
+    const model = await resolveGeminiModel({ force: true });
+    result.actions.push(`اختير نموذج Gemini صالح: ${model}.`);
+    result.retry = true;
+  } else if (kind === "ffmpeg_missing") {
+    const r = installFfmpeg();
+    result.actions.push(r.note);
+    result.retry = r.ok;
+    if (!r.ok) result.manual = "ثبّت ffmpeg في خطوات الـ workflow (apt-get install ffmpeg).";
+  } else if (kind === "no_tts_engine") {
+    const r = installEdgeTts();
+    result.actions.push(r.note);
+    result.retry = r.ok;
+    if (!r.ok) result.manual = "أضف pip install edge-tts إلى pipeline.yml.";
+  } else if (kind === "render_assets_missing") {
+    const media = healMediaAssets();
+    if (!media.ok) {
+      result.rerun = "speech";
+      result.actions.push("سيُعاد توليد الصوت قبل إعادة الرندر.");
+    } else {
+      result.retry = true;
+    }
+  } else if (kind === "xtts_failed") {
+    const r = installEdgeTts();
+    result.actions.push(r.note);
+    result.retry = r.ok;
+    result.manual = "لتفعيل XTTS ثبّت مكتبة TTS وجهّز public/najdi_ref.wav (موجود في pipeline.yml الجديد).";
+  } else {
+    const diag = await diagnoseWithGemini(text, { stageId, agent, step, skipReportFiles: true });
+    result.diagnosis = diag.diagnosis || result.diagnosis;
+    result.manual = "عطل غير معروف: راجع السجل، أو كلّف الوكيل المطوّر بإصلاحه.";
+  }
+  return result;
+}
+
+// ───────────── التقرير ─────────────
+export function writeInspectorReport(entries, { videoChecks = null } = {}) {
+  ensureDir(OUT_DIR);
+  const list = Array.isArray(entries) ? entries : [];
+  const blocked = list.some((e) => e.status !== "healed");
+  const verdict = blocked ? "blocked" : list.length ? "healed" : "ok";
+  const verdictText =
+    verdict === "blocked"
+      ? "⛔ لا يصلح للنشر — يحتاج تدخلك"
+      : verdict === "healed"
+      ? "⚠️ حدثت أعطال وأُصلحت تلقائياً"
+      : "✅ لا أعطال";
+
+  const lines = [
+    "# تقرير الفاحص التقني",
+    "",
+    `- **الحكم:** ${verdictText}`,
+    `- **الوقت:** ${new Date().toISOString()}`,
+    "",
+  ];
+  if (videoChecks) {
+    lines.push("## فحص الفيديو النهائي", "", ...videoChecks.map((l) => `- ${l}`), "");
+  }
+  if (list.length) lines.push("## الأعطال", "");
+  list.forEach((e, i) => {
+    const mark = e.status === "healed" ? "✅ أُصلح" : "⛔ لم يُصلح";
+    lines.push(`### ${i + 1}) ${e.agent || e.stageId} — ${mark}`);
+    lines.push(`- **المرحلة:** ${e.step || e.stageId}`);
+    lines.push(`- **التشخيص:** ${scrub(e.diagnosis)}`);
+    if (e.error) lines.push(`- **الخطأ:** \`${scrub(e.error).replace(/\s+/g, " ").slice(0, 300)}\``);
+    if (e.actions?.length) lines.push(`- **ما فعله الفاحص:** ${e.actions.map(scrub).join(" ")}`);
+    if (e.status !== "healed" && e.manual) lines.push(`- **المطلوب منك:** ${scrub(e.manual)}`);
+    lines.push("");
+  });
+
+  const md = scrub(lines.join("\n"));
+  const json = scrub(JSON.stringify({ generatedAt: new Date().toISOString(), verdict, entries: list, videoChecks }, null, 2));
+  fs.writeFileSync(path.join(OUT_DIR, "inspector-report.md"), md, "utf8");
+  fs.writeFileSync(path.join(OUT_DIR, "inspector-report.json"), json, "utf8");
+  fs.writeFileSync(path.join(OUT_DIR, "inspector-report.txt"), md.replace(/[#*`]/g, ""), "utf8");
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try {
+      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + "\n");
+    } catch {
+      // تجاهل
+    }
+  }
+  return { verdict, verdictText };
 }
 
 export async function exchangeAuthCodeForTokens(authCode, customClientId) {
@@ -466,6 +728,10 @@ if (isMain) {
       YT_REFRESH_TOKEN: process.env.SYNC_YT_REFRESH_TOKEN,
       GEMINI_API_KEY: process.env.SYNC_GEMINI_API_KEY,
     });
+  } else if (mode === "preflight") {
+    console.log(JSON.stringify(preflight(), null, 2));
+  } else if (mode === "gemini-model") {
+    console.log(await resolveGeminiModel({ force: true }));
   } else if (mode === "diagnose") {
     const errArg = process.argv.slice(3).join(" ");
     const res = await diagnoseWithGemini(errArg);
