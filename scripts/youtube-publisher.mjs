@@ -350,3 +350,11 @@ main().catch((err) => {
   console.error(`❌ تعذر النشر: ${err.message}`);
   process.exit(1);
 });
+const clientId = (process.env.YT_CLIENT_ID || "").trim();
+const maskedClientId =
+  clientId.length > 16
+    ? `${clientId.slice(0, 10)}...${clientId.slice(-10)}`
+    : "(فارغ أو قصير)";
+console.log(
+  `🔐 [الناشر] معرف العميل المستخدم: ${maskedClientId} (الطول: ${clientId.length})`
+);
