@@ -24,6 +24,7 @@
   }
   header { padding: 20px 16px 8px; }
   h1 { margin: 0; font-size: 22px; color: var(--gold); }
+  h2 { margin: 12px 0 0; font-size: 16px; color: var(--muted); }
   .sub { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
   main { padding: 12px 16px 32px; display: grid; gap: 12px; max-width: 720px; margin: 0 auto; }
   .card {
@@ -39,14 +40,22 @@
   .name { font-size: 17px; font-weight: 700; flex: 1; }
   .badge {
     font-size: 12px; padding: 3px 10px; border-radius: 999px;
-    color: #fff; background: var(--idle);
+    color: #fff; background: var(--idle); white-space: nowrap;
   }
   .badge.running { background: var(--run); }
   .badge.done { background: var(--done); }
   .badge.failed { background: var(--fail); }
   .role { color: var(--muted); font-size: 14px; line-height: 1.6; }
   .file { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--muted); direction: ltr; text-align: left; overflow-x: auto; }
-  .error { padding: 16px; color: var(--fail); }
+  .error { padding: 12px; color: var(--fail); font-size: 14px; }
+  .run { display: grid; gap: 4px; text-decoration: none; color: inherit; }
+  .run .title { font-size: 15px; font-weight: 600; }
+  .meta { color: var(--muted); font-size: 12px; }
+  .banner { border-width: 2px; }
+  button {
+    font: inherit; padding: 10px 16px; border-radius: 10px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--card); color: var(--text);
+  }
 </style>
 </head>
 <body>
@@ -54,10 +63,29 @@
   <h1 id="title">غرفة العمليات</h1>
   <p class="sub" id="count"></p>
 </header>
-<main id="list"></main>
+
+<main>
+  <section class="card banner" id="banner">
+    <div class="role">جارٍ تحميل حالة التشغيلات…</div>
+  </section>
+
+  <h2>الموظفون</h2>
+  <div id="list" style="display:grid;gap:12px"></div>
+
+  <h2>آخر التشغيلات</h2>
+  <div id="runs" style="display:grid;gap:12px"></div>
+
+  <button id="refresh" type="button">تحديث الآن</button>
+</main>
 
 <script>
-  const LABELS = { idle: "جاهز", running: "يعمل", done: "اكتمل", failed: "فشل" };
+  const LABELS = {
+    idle: "جاهز", running: "يعمل", done: "نجح", failed: "فشل", cancelled: "أُلغي"
+  };
+  const owner = location.hostname.split(".")[0];
+  const repo = location.pathname.split("/")[1];
+  const RUNS_URL = "https://api.github.com/repos/" + owner + "/" + repo + "/actions/runs?per_page=10";
+  const rtf = new Intl.RelativeTimeFormat("ar", { numeric: "auto" });
 
   function el(tag, cls, text) {
     const n = document.createElement(tag);
@@ -66,17 +94,36 @@
     return n;
   }
 
-  function card(e) {
+  function ago(iso) {
+    const s = (new Date(iso) - Date.now()) / 1000;
+    const a = Math.abs(s);
+    if (a < 60) return rtf.format(Math.round(s), "second");
+    if (a < 3600) return rtf.format(Math.round(s / 60), "minute");
+    if (a < 86400) return rtf.format(Math.round(s / 3600), "hour");
+    return rtf.format(Math.round(s / 86400), "day");
+  }
+
+  function runState(r) {
+    if (r.status !== "completed") return "running";
+    if (r.conclusion === "success") return "done";
+    if (r.conclusion === "cancelled" || r.conclusion === "skipped") return "cancelled";
+    return "failed";
+  }
+
+  function badge(state) {
+    return el("span", "badge " + state, LABELS[state] || LABELS.idle);
+  }
+
+  function employeeCard(e) {
     const c = el("section", "card");
     const top = el("div", "top");
     top.append(el("div", "num", String(e.stage)), el("div", "name", e.name));
-    const st = LABELS[e.status] ? e.status : "idle";
-    top.append(el("span", "badge " + st, LABELS[st]));
+    top.append(badge(LABELS[e.status] ? e.status : "idle"));
     c.append(top, el("div", "role", e.role), el("div", "file", e.script));
     return c;
   }
 
-  async function load() {
+  async function loadTeam() {
     const list = document.getElementById("list");
     try {
       const res = await fetch("../data/team.json", { cache: "no-store" });
@@ -85,12 +132,54 @@
       document.getElementById("title").textContent = "غرفة عمليات " + data.channel;
       const emps = [...data.employees].sort((a, b) => a.stage - b.stage);
       document.getElementById("count").textContent = emps.length + " موظفين في خط الإنتاج";
-      emps.forEach((e) => list.append(card(e)));
+      list.replaceChildren(...emps.map(employeeCard));
     } catch (err) {
-      list.append(el("div", "error", "تعذّر تحميل data/team.json: " + err.message));
+      list.replaceChildren(el("div", "error", "تعذّر تحميل data/team.json: " + err.message));
     }
   }
-  load();
+
+  function runCard(r) {
+    const a = el("a", "card run");
+    if (typeof r.html_url === "string" && r.html_url.startsWith("https://github.com/")) {
+      a.href = r.html_url;
+      a.target = "_blank";
+      a.rel = "noopener";
+    }
+    const top = el("div", "top");
+    top.append(el("div", "title", r.display_title || r.name), badge(runState(r)));
+    top.firstChild.style.flex = "1";
+    a.append(top, el("div", "meta", r.name + " · " + r.head_branch + " · " + ago(r.run_started_at || r.created_at)));
+    return a;
+  }
+
+  async function loadRuns() {
+    const runsBox = document.getElementById("runs");
+    const banner = document.getElementById("banner");
+    try {
+      const res = await fetch(RUNS_URL, { headers: { Accept: "application/vnd.github+json" } });
+      if (res.status === 403) throw new Error("تجاوزت حد الطلبات المؤقت، حاول بعد قليل");
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      const runs = data.workflow_runs || [];
+      if (!runs.length) {
+        banner.replaceChildren(el("div", "role", "لا توجد تشغيلات بعد."));
+        runsBox.replaceChildren();
+        return;
+      }
+      const last = runs[0];
+      const top = el("div", "top");
+      top.append(el("div", "name", "آخر تشغيل: " + (last.display_title || last.name)), badge(runState(last)));
+      banner.replaceChildren(top, el("div", "meta", last.name + " · " + ago(last.run_started_at || last.created_at)));
+      runsBox.replaceChildren(...runs.map(runCard));
+    } catch (err) {
+      banner.replaceChildren(el("div", "error", "تعذّر تحميل التشغيلات: " + err.message));
+    }
+  }
+
+  document.getElementById("refresh").addEventListener("click", loadRuns);
+  loadTeam();
+  loadRuns();
+  setInterval(loadRuns, 120000);
 </script>
 </body>
 </html>
