@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 const repoRoot = process.cwd();
 const propsPath = path.join(repoRoot, "src", "episodeProps.ts");
@@ -135,6 +135,14 @@ if (fs.existsSync(propsPath)) {
 
 fullScript = fullScript.replace(/\s+/g, " ").trim();
 fs.mkdirSync(publicDir, { recursive: true });
+// لا نعتمد أبداً على ملفات صوت أو توقيت قديمة من تشغيلة سابقة
+for (const f of [outputWav, timingJson]) {
+  try {
+    fs.rmSync(f, { force: true });
+  } catch {
+    // تجاهل
+  }
+}
 fs.writeFileSync(tempTxt, fullScript, "utf8");
 
 const requestedEngine = (process.env.TTS_ENGINE || "xtts").trim().toLowerCase();
@@ -218,6 +226,21 @@ try {
 
   cleanupTempFiles();
 
+  // الصوت المولَّد يجب أن يكون مسموعاً، وإلا فالتوليد فاشل
+  const vol = spawnSync(
+    "ffmpeg",
+    ["-hide_banner", "-i", outputWav, "-af", "volumedetect", "-f", "null", "-"],
+    { encoding: "utf8" }
+  );
+  const maxDb = parseFloat(((vol.stderr || "").match(/max_volume:\s*(-?[\d.]+) dB/) || [])[1]);
+  if (Number.isNaN(maxDb) || maxDb < -45) {
+    throw new Error(
+      Number.isNaN(maxDb)
+        ? "الصوت المولَّد فارغ أو صامت تماماً"
+        : `الصوت المولَّد صامت (أعلى مستوى ${maxDb} dB)`
+    );
+  }
+
   const durationRaw = execFileSync(
     "ffprobe",
     [
@@ -280,9 +303,27 @@ try {
     `تم توليد ${outputWav} بنجاح (${(stats.size / 1024 / 1024).toFixed(2)} MB) — المدة الفعلية: ${durationSec} ثانية (${totalFrames} إطار)`
   );
 } catch (err) {
-  writeFallbackSpeech(cueTexts, err.message);
-  const stats = fs.statSync(outputWav);
-  console.log(
-    `تم تجهيز ${outputWav} الاحتياطي (${(stats.size / 1024 / 1024).toFixed(2)} MB) لتفادي توقف خط الإنتاج.`
-  );
+  if (process.env.ALLOW_SILENT_FALLBACK === "1") {
+    // وضع المعاينة فقط: مسار صامت صريح (لا يُستخدم في الإنتاج)
+    writeFallbackSpeech(cueTexts, err.message);
+    const stats = fs.statSync(outputWav);
+    console.log(
+      `تم تجهيز ${outputWav} الاحتياطي (${(stats.size / 1024 / 1024).toFixed(2)} MB) — صامت، للمعاينة فقط.`
+    );
+  } else {
+    cleanupTempFiles();
+    for (const f of [outputWav, timingJson]) {
+      try {
+        fs.rmSync(f, { force: true });
+      } catch {
+        // تجاهل
+      }
+    }
+    console.error("❌ مولد الصوت: فشل توليد صوت حقيقي ولن يُنشأ بديل صامت.");
+    console.error(`   السبب: ${err.message}`);
+    console.error(
+      "   تأكد من تثبيت xtts مع public/najdi_ref.wav، أو edge-tts (pip install edge-tts) في خطوات الـ workflow."
+    );
+    process.exit(1);
+  }
 }
