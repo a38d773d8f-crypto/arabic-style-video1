@@ -70,3 +70,5 @@ jobs:
         with:
           name: hikaya-video
           path: out/output.mp4
+      - name: Inspect video
+        run: node scripts/inspect-video.mjs out/output.mp4
