@@ -1,0 +1,69 @@
+{
+  "channel": "حكايا الإيمان",
+  "employees": [
+    {
+      "id": "analyst",
+      "name": "المحلل",
+      "role": "يحلل أداء القناة والمنافسين ويقترح الأفكار",
+      "script": "scripts/youtube-analyst.mjs",
+      "stage": 1,
+      "status": "idle"
+    },
+    {
+      "id": "director",
+      "name": "المخرج التنفيذي",
+      "role": "يختار موضوع الحلقة وزاويتها",
+      "script": "scripts/executive-director.mjs",
+      "stage": 2,
+      "status": "idle"
+    },
+    {
+      "id": "writer",
+      "name": "الكاتب",
+      "role": "يكتب السكربت والمشاهد",
+      "script": "scripts/content-writer.mjs",
+      "stage": 3,
+      "status": "idle"
+    },
+    {
+      "id": "illustrator",
+      "name": "الرسّام",
+      "role": "يولّد صور المشاهد",
+      "script": "scripts/generate-scene-images.mjs",
+      "stage": 4,
+      "status": "idle"
+    },
+    {
+      "id": "narrator",
+      "name": "المعلّق الصوتي",
+      "role": "يحوّل النص إلى صوت",
+      "script": "scripts/generate-speech.mjs",
+      "stage": 5,
+      "status": "idle"
+    },
+    {
+      "id": "editor",
+      "name": "المونتير",
+      "role": "يركّب الفيديو النهائي بـ Remotion",
+      "script": "src/HikayaTemplate.tsx",
+      "stage": 6,
+      "status": "idle"
+    },
+    {
+      "id": "inspector",
+      "name": "المفتش الفني",
+      "role": "يفحص الفيديو (الصوت والمدة والإطارات) قبل النشر",
+      "script": "scripts/tech-inspector.mjs",
+      "stage": 7,
+      "status": "idle"
+    },
+    {
+      "id": "publisher",
+      "name": "الناشر",
+      "role": "يرفع الفيديو إلى يوتيوب",
+      "script": "scripts/youtube-publisher.mjs",
+      "stage": 8,
+      "status": "idle"
+    }
+  ]
+}
