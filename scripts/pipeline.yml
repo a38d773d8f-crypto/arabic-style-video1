@@ -1,0 +1,101 @@
+name: Hikaya Executive Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "موضوع الحلقة المطلوب من المدير التنفيذي (اختياري)"
+        required: false
+        default: ""
+      run_mode:
+        description: "نمط التشغيل: full أو script-only أو render-only أو publish-only"
+        required: false
+        default: "full"
+      auto_publish:
+        description: "تفعيل خطوة الرفع الخاص لمراجعة المالك (true أو false)"
+        required: false
+        default: "false"
+
+jobs:
+  executive-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system audio & video tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg espeak-ng libsndfile1 python3-pip
+
+      - name: Install project dependencies
+        run: npm install
+
+      - name: Install voice engines (XTTS and edge-tts)
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install --no-cache-dir "numpy<2" TTS "transformers==4.41.2" torchcodec edge-tts
+
+      - name: Prepare voice reference
+        run: |
+          mkdir -p public
+          REF_SRC=$(find . -maxdepth 3 -type f \( -iname "*najdi*" -o -iname "*.mp3" -o -iname "*.m4a" \) ! -path "./.git/*" ! -path "./node_modules/*" ! -path "./out/*" ! -path "./public/najdi_ref.wav" | head -n 1)
+          if [ -n "$REF_SRC" ]; then
+            echo "Using uploaded reference audio: $REF_SRC"
+            ffmpeg -y -i "$REF_SRC" -ac 1 -ar 22050 -c:a pcm_s16le public/najdi_ref.wav
+          elif [ -f "speech.wav" ]; then
+            echo "Using root speech.wav as temporary reference"
+            ffmpeg -y -i speech.wav -t 15 -ac 1 -ar 22050 -c:a pcm_s16le public/najdi_ref.wav
+          else
+            echo "Generating fallback reference wav with espeak-ng"
+            espeak-ng -v ar -s 165 "أهلاً بكم في حكايا الإيمان، قصة قصيرة ومعنى عميق يبقى في القلب." -w public/najdi_ref.wav
+            ffmpeg -y -i public/najdi_ref.wav -ac 1 -ar 22050 -c:a pcm_s16le public/najdi_ref_clean.wav
+            mv public/najdi_ref_clean.wav public/najdi_ref.wav
+          fi
+          ls -lh public/najdi_ref.wav
+
+      - name: Run Executive Director
+        env:
+          COQUI_TOS_AGREED: "1"
+          TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD: "1"
+          TTS_ENGINE: xtts
+          TTS_REF: public/najdi_ref.wav
+          TOPIC: ${{ github.event.inputs.topic }}
+          RUN_MODE: ${{ github.event.inputs.run_mode }}
+          AUTO_PUBLISH: ${{ github.event.inputs.auto_publish }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YT_API_KEY: ${{ secrets.YT_API_KEY }}
+          YT_CHANNEL_ID: ${{ secrets.YT_CHANNEL_ID }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: node scripts/executive-director.mjs
+
+      - name: Upload rendered video and director report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hikaya-executive-output
+          path: |
+            out/output.mp4
+            out/metadata.txt
+            out/thumbnail.jpg
+            out/director-report.json
+            out/publish-result.json
+            out/publisher-to-director.json
+            out/inspector-report.json
+            out/inspector-report.txt
+          if-no-files-found: ignore
