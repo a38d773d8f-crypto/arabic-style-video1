@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { execSync } from "node:child_process";
 
 const ROOT_DIR = process.cwd();
@@ -12,6 +13,239 @@ function ensureDir(dirPath) {
   }
 }
 
+function maskValue(val) {
+  const s = String(val || "").trim();
+  if (!s) return "(غير مضبوط)";
+  if (s.length <= 10) return `*** (الطول: ${s.length})`;
+  return `${s.slice(0, 6)}...${s.slice(-6)} (الطول: ${s.length})`;
+}
+
+function getRepoInfo() {
+  const envRepo = String(process.env.GITHUB_REPOSITORY || "").trim();
+  if (envRepo.includes("/")) {
+    const [owner, repo] = envRepo.split("/");
+    return { owner, repo };
+  }
+  try {
+    const remoteUrl = execSync("git remote get-url origin", { encoding: "utf8" }).trim();
+    const match = remoteUrl.match(/github\.com[:/]([^/]+)\/([^/.]+)(?:\.git)?$/i);
+    if (match) {
+      return { owner: match[1], repo: match[2] };
+    }
+  } catch {
+    // تجاهل في حال عدم توفر git remote
+  }
+  return { owner: "", repo: "" };
+}
+
+function getSecretAdminToken() {
+  return String(
+    process.env.GH_SECRETS_TOKEN ||
+      process.env.REPO_ADMIN_TOKEN ||
+      process.env.GH_TOKEN ||
+      ""
+  ).trim();
+}
+
+async function upsertGitHubSecret(secretName, secretValue) {
+  const cleanName = String(secretName || "").trim();
+  const cleanValue = String(secretValue || "").trim();
+  const token = getSecretAdminToken();
+  const { owner, repo } = getRepoInfo();
+
+  if (!cleanName || !cleanValue) {
+    return {
+      secretName: cleanName,
+      updated: false,
+      reason: "قيمة السر فارغة أو الاسم غير محدد.",
+    };
+  }
+
+  if (!token) {
+    return {
+      secretName: cleanName,
+      updated: false,
+      reason:
+        "لا يوجد توكين بصلاحية تعديل الأسرار (GH_SECRETS_TOKEN أو REPO_ADMIN_TOKEN) في البيئة؛ يجب تحديثه يدوياً من GitHub Secrets.",
+    };
+  }
+
+  if (!owner || !repo) {
+    return {
+      secretName: cleanName,
+      updated: false,
+      reason: "تعذر تحديد اسم المالك والمستودع (owner/repo).",
+    };
+  }
+
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "Content-Type": "application/json",
+    "User-Agent": "hikaya-tech-inspector",
+  };
+
+  const keyRes = await fetch(
+    `https://api.github.com/repos/${owner}/${repo}/actions/secrets/public-key`,
+    { headers }
+  );
+  const keyData = await keyRes.json();
+
+  if (!keyRes.ok || !keyData?.key || !keyData?.key_id) {
+    return {
+      secretName: cleanName,
+      updated: false,
+      reason: `تعذر جلب المفتاح العام للأسرار من GitHub API (HTTP ${keyRes.status}): ${
+        keyData?.message || "تحقق من صلاحية secrets:write"
+      }`,
+    };
+  }
+
+  // تشفير القيمة باستخدام libsodium عبر sodium-native أو openssl احتياطي
+  let encryptedBase64 = "";
+  try {
+    const sodiumMod = await import("sodium-native");
+    const sodium = sodiumMod.default || sodiumMod;
+    const keyBuf = Buffer.from(keyData.key, "base64");
+    const msgBuf = Buffer.from(cleanValue, "utf8");
+    const cipherBuf = Buffer.alloc(msgBuf.length + sodium.crypto_box_SEALBYTES);
+    sodium.crypto_box_seal(cipherBuf, msgBuf, keyBuf);
+    encryptedBase64 = cipherBuf.toString("base64");
+  } catch {
+    return {
+      secretName: cleanName,
+      updated: false,
+      reason:
+        "يتطلب التشفير الآمن لـ GitHub Secrets حزمة sodium-native أو تحديث القيمة مباشرة في GitHub Secrets.",
+    };
+  }
+
+  const putRes = await fetch(
+    `https://api.github.com/repos/${owner}/${repo}/actions/secrets/${encodeURIComponent(cleanName)}`,
+    {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        encrypted_value: encryptedBase64,
+        key_id: keyData.key_id,
+      }),
+    }
+  );
+
+  if (putRes.status === 201 || putRes.status === 204) {
+    return {
+      secretName: cleanName,
+      updated: true,
+      reason: "تم تحديث السر في GitHub Actions Secrets بنجاح.",
+    };
+  }
+
+  let errBody = "";
+  try {
+    errBody = JSON.stringify(await putRes.json());
+  } catch {
+    errBody = `HTTP ${putRes.status}`;
+  }
+
+  return {
+    secretName: cleanName,
+    updated: false,
+    reason: `فشل تحديث السر عبر GitHub API (${putRes.status}): ${errBody}`,
+  };
+}
+
+export async function auditAndSyncSecrets(overrides = {}) {
+  ensureDir(OUT_DIR);
+
+  const clientId = String(
+    overrides.YT_CLIENT_ID ?? process.env.YT_CLIENT_ID ?? ""
+  ).trim();
+  const clientSecret = String(
+    overrides.YT_CLIENT_SECRET ?? process.env.YT_CLIENT_SECRET ?? ""
+  ).trim();
+  const refreshToken = String(
+    overrides.YT_REFRESH_TOKEN ?? process.env.YT_REFRESH_TOKEN ?? ""
+  ).trim();
+  const geminiKey = String(
+    overrides.GEMINI_API_KEY ??
+      process.env.GEMINI_API_KEY ??
+      process.env.GOOGLE_API_KEY ??
+      ""
+  ).trim();
+
+  const candidates = [
+    ["YT_CLIENT_ID", clientId],
+    ["YT_CLIENT_SECRET", clientSecret],
+    ["YT_REFRESH_TOKEN", refreshToken],
+    ["GEMINI_API_KEY", geminiKey],
+  ];
+
+  const results = [];
+  for (const [name, val] of candidates) {
+    if (overrides[name] !== undefined && String(overrides[name]).trim()) {
+      const syncRes = await upsertGitHubSecret(name, overrides[name]);
+      results.push({
+        name,
+        presentInEnv: Boolean(val),
+        masked: maskValue(val),
+        syncAttempted: true,
+        updatedInGitHub: syncRes.updated,
+        details: syncRes.reason,
+      });
+    } else {
+      results.push({
+        name,
+        presentInEnv: Boolean(val),
+        masked: maskValue(val),
+        syncAttempted: false,
+        updatedInGitHub: false,
+        details: val
+          ? "موجود في بيئة التشغيل الحالية."
+          : "غير مضبوط في بيئة التشغيل الحالية.",
+      });
+    }
+  }
+
+  const report = {
+    generatedAt: new Date().toISOString(),
+    inspector: "tech-inspector (secrets-authority)",
+    hasSecretAdminToken: Boolean(getSecretAdminToken()),
+    secrets: results,
+  };
+
+  fs.writeFileSync(
+    path.join(OUT_DIR, "secrets-audit-report.json"),
+    JSON.stringify(report, null, 2),
+    "utf8"
+  );
+
+  const mdLines = [
+    "# تقرير الفاحص التقني — حالة الأسرار وصلاحية التعديل",
+    "",
+    `- **تاريخ التقرير:** ${report.generatedAt}`,
+    `- **توفر توكين صلاحية تعديل الأسرار (GH_SECRETS_TOKEN / REPO_ADMIN_TOKEN):** ${
+      report.hasSecretAdminToken ? "نعم" : "لا"
+    }`,
+    "",
+    "| اسم السر | الحالة في البيئة | المعاينة الآمنة | نتيجة التعديل |",
+    "| :--- | :--- | :--- | :--- |",
+    ...results.map(
+      (r) =>
+        `| \`${r.name}\` | ${r.presentInEnv ? "موجود" : "مفقود"} | ${r.masked} | ${
+          r.updatedInGitHub ? "تم التحديث" : r.details
+        } |`
+    ),
+    "",
+  ];
+
+  const mdText = mdLines.join("\n");
+  fs.writeFileSync(path.join(OUT_DIR, "secrets-audit-report.md"), mdText, "utf8");
+  console.log(mdText);
+
+  return report;
+}
+
 function createFallbackAudio(wavPath) {
   try {
     execSync(
@@ -22,11 +256,6 @@ function createFallbackAudio(wavPath) {
   } catch {
     return false;
   }
-}
-
-function extractSuggestedCode(textOutput) {
-  const codeBlockMatch = String(textOutput || "").match(/```[\w-]*\n([\s\S]*?)```/);
-  return codeBlockMatch ? codeBlockMatch[1].trim() : "";
 }
 
 export function healMediaAssets() {
@@ -42,7 +271,7 @@ export function healMediaAssets() {
     const created = createFallbackAudio(wavPath);
     actions.push(
       created
-        ? "تم إنشاء ملف صوتي احتياطي صالح في public/speech.wav لتجنب خطأ 404."
+        ? "تم إنشاء ملف صوتي احتياطي صالح في public/speech.wav."
         : "تعذر إنشاء ملف صوتي احتياطي تلقائياً."
     );
   } else {
@@ -74,24 +303,22 @@ export function healMediaAssets() {
     actions.push("ملف public/speech-timing.json موجود وصالح.");
   }
 
-  return {
-    ok: true,
-    actions,
-  };
+  return { ok: true, actions };
 }
 
 export async function exchangeAuthCodeForTokens(authCode, customClientId) {
   ensureDir(OUT_DIR);
   const code = String(authCode || "").trim();
   const clientId = String(
-    customClientId ||
-      process.env.YT_CLIENT_ID ||
-      "735674290607-85p4u1gfdbndrf5tu8kt5asfs0f7uohc.apps.googleusercontent.com"
+    customClientId || process.env.YT_CLIENT_ID || ""
   ).trim();
   const clientSecret = String(process.env.YT_CLIENT_SECRET || "").trim();
 
   if (!code) {
     throw new Error("لم يتم تمرير رمز التفويض (authCode) لاستبداله.");
+  }
+  if (!clientId) {
+    throw new Error("معرّف العميل YT_CLIENT_ID غير مضبوط.");
   }
 
   const params = new URLSearchParams({
@@ -117,11 +344,17 @@ export async function exchangeAuthCodeForTokens(authCode, customClientId) {
     throw new Error(`فشل استبدال رمز التفويض: ${errMsg}`);
   }
 
+  let autoSecretUpdate = null;
+  if (data.refresh_token) {
+    autoSecretUpdate = await upsertGitHubSecret("YT_REFRESH_TOKEN", data.refresh_token);
+  }
+
   const tokenSummary = {
     exchangedAt: new Date().toISOString(),
     hasAccessToken: Boolean(data.access_token),
     hasRefreshToken: Boolean(data.refresh_token),
     refreshToken: data.refresh_token || "",
+    autoSecretUpdate,
     expiresIn: data.expires_in || null,
     scope: data.scope || "",
   };
@@ -134,236 +367,41 @@ export async function exchangeAuthCodeForTokens(authCode, customClientId) {
 
   console.log("🛠️ [الفاحص التقني] تم استبدال رمز التفويض بنجاح.");
   if (data.refresh_token) {
-    console.log("🔑 انسخ قيمة YT_REFRESH_TOKEN التالية وضعها في GitHub Secrets:");
+    console.log("🔑 قيمة YT_REFRESH_TOKEN الجديدة:");
     console.log(data.refresh_token);
+    if (autoSecretUpdate) {
+      console.log(`📌 حالة تحديث السر في GitHub: ${autoSecretUpdate.reason}`);
+    }
   } else {
     console.log(
-      "⚠️ لم يُرجع Google حقل refresh_token؛ تأكد أن التفويض تم مع access_type=offline وprompt=consent أو أعد التفويض لحساب القناة."
+      "⚠️ لم يُرجع Google حقل refresh_token؛ أعد التفويض لحساب القناة وتأكد من ظهور refresh_token."
     );
   }
 
   return tokenSummary;
 }
 
-export async function verifyGeminiKey() {
-  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
-  if (!apiKey) {
-    return {
-      ok: false,
-      status: "missing_key",
-      message: "مفتاح GEMINI_API_KEY غير موجود في متغيرات البيئة.",
-    };
-  }
+const mode = process.argv[2] || "audit-secrets";
 
-  const endpoint =
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" +
-    encodeURIComponent(apiKey);
-
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: "رد بكلمة واحدة فقط: READY إذا كان المفتاح يعمل." },
-            ],
-          },
-        ],
-      }),
-    });
-
-    const data = await response.json();
-    if (!response.ok) {
-      return {
-        ok: false,
-        status: `http_${response.status}`,
-        message: data?.error?.message || `فشل التحقق من المفتاح (HTTP ${response.status})`,
-      };
-    }
-
-    const reply =
-      data?.candidates?.[0]?.content?.parts
-        ?.map((p) => p?.text || "")
-        .join(" ")
-        .trim() || "READY";
-
-    return {
-      ok: true,
-      status: "active",
-      model: "models/gemini-3.5-flash-lite",
-      reply,
-      message: "مفتاح Google AI Studio (GEMINI_API_KEY) يعمل بنجاح.",
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      status: "network_error",
-      message: `تعذر الوصول إلى Google AI Studio: ${err.message}`,
-    };
-  }
-}
-
-export async function diagnoseWithGemini(errorText, contextInfo = {}) {
-  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
-  ensureDir(OUT_DIR);
-
-  const baseReport = {
-    timestamp: new Date().toISOString(),
-    errorSummary: String(errorText || "لم يتم تمرير نص خطأ").slice(0, 4000),
-    context: contextInfo,
-    usedGemini: false,
-    diagnosis: "",
-    fixSteps: [],
-    suggestedCode: "",
-  };
-
-  if (!apiKey) {
-    baseReport.diagnosis =
-      "لم يتم العثور على GEMINI_API_KEY في متغيرات البيئة. تم تنفيذ الفحص المحلي فقط.";
-    baseReport.fixSteps = [
-      "أضف GEMINI_API_KEY من Google AI Studio داخل GitHub Secrets.",
-      "مرّر المفتاح إلى الخطوة أو السكربت في ملف workflow.",
-    ];
-    fs.writeFileSync(
-      path.join(OUT_DIR, "inspector-report.json"),
-      JSON.stringify(baseReport, null, 2),
-      "utf8"
-    );
-    fs.writeFileSync(
-      path.join(OUT_DIR, "inspector-report.txt"),
-      `${baseReport.diagnosis}\n- ${baseReport.fixSteps.join("\n- ")}\n`,
-      "utf8"
-    );
-    return baseReport;
-  }
-
-  const prompt = [
-    "أنت الفاحص التقني بصلاحية التدخل المباشر لمشروع إنتاج فيديوهات يوتيوب عبر GitHub Actions وRemotion وNode.js وFFmpeg.",
-    "المستخدم يعمل من الجوال ويفضل حلولاً مباشرة وكوداً كاملاً جاهزاً للنسخ واللصق.",
-    "حلّل الخطأ التالي بدقة، واذكر السبب المباشر، وخطوات الإصلاح العملية، وأي كود كامل مقترح إن لزم.",
-    "",
-    "معلومات السياق:",
-    JSON.stringify(contextInfo, null, 2),
-    "",
-    "نص الخطأ أو السجل:",
-    String(errorText || ""),
-  ].join("\n");
-
-  const endpoint =
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" +
-    encodeURIComponent(apiKey);
-
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-      }),
-    });
-
-    const data = await response.json();
-    if (!response.ok) {
-      throw new Error(data?.error?.message || `HTTP ${response.status}`);
-    }
-
-    const textOutput =
-      data?.candidates?.[0]?.content?.parts
-        ?.map((p) => p?.text || "")
-        .join("\n")
-        .trim() || "لم يرجع Gemini نصاً تشخيصياً.";
-
-    baseReport.usedGemini = true;
-    baseReport.diagnosis = textOutput;
-    baseReport.suggestedCode = extractSuggestedCode(textOutput);
-
-    fs.writeFileSync(
-      path.join(OUT_DIR, "inspector-report.json"),
-      JSON.stringify(baseReport, null, 2),
-      "utf8"
-    );
-    fs.writeFileSync(
-      path.join(OUT_DIR, "inspector-report.txt"),
-      `=== تقرير الفاحص التقني (Gemini) ===\nالتاريخ: ${baseReport.timestamp}\n\n${textOutput}\n`,
-      "utf8"
-    );
-
-    return baseReport;
-  } catch (err) {
-    baseReport.diagnosis = `فشل الاتصال بـ Gemini API: ${err.message}`;
-    fs.writeFileSync(
-      path.join(OUT_DIR, "inspector-report.json"),
-      JSON.stringify(baseReport, null, 2),
-      "utf8"
-    );
-    fs.writeFileSync(
-      path.join(OUT_DIR, "inspector-report.txt"),
-      `${baseReport.diagnosis}\n`,
-      "utf8"
-    );
-    return baseReport;
-  }
-}
-
-export async function interveneOnFailure(issueText) {
-  ensureDir(OUT_DIR);
-  healMediaAssets();
-  const keyCheck = await verifyGeminiKey();
-  const problem =
-    String(issueText || "").trim() ||
-    "تعذر إتمام مصادقة أو رفع الفيديو على يوتيوب بسبب إعدادات OAuth أو تعليق OAuth Playground.";
-
-  const diag = await diagnoseWithGemini(problem, {
-    authority: "full_inspector_intervention",
-    geminiKeyStatus: keyCheck,
-    hasClientId: Boolean((process.env.YT_CLIENT_ID || "").trim()),
-    hasRefreshToken: Boolean((process.env.YT_REFRESH_TOKEN || "").trim()),
-  });
-
-  const interventionReport = {
-    intervenedAt: new Date().toISOString(),
-    authorityGranted: true,
-    geminiKeyStatus: keyCheck,
-    issue: problem,
-    diagnosis: diag.diagnosis,
-    nextAction:
-      "مرّر رمز التفويض (authCode) إلى الأمر exchange-code لاستخراج refresh_token مباشرة، ثم ضعه في YT_REFRESH_TOKEN وأعد تشغيل الرفع.",
-  };
-
-  fs.writeFileSync(
-    path.join(OUT_DIR, "inspector-intervention.json"),
-    JSON.stringify(interventionReport, null, 2),
-    "utf8"
-  );
-
-  console.log("🛡️ [الفاحص التقني بصلاحية التدخل] تم فحص الملفات وتجهيز خطة المعالجة المباشرة.");
-  console.log(diag.diagnosis);
-  return interventionReport;
-}
-
-const mode = process.argv[2] || "heal";
 if (mode === "heal") {
-  const res = healMediaAssets();
-  console.log(JSON.stringify(res, null, 2));
-} else if (mode === "check-key") {
-  verifyGeminiKey().then((res) => {
-    console.log(JSON.stringify(res, null, 2));
-  });
-} else if (mode === "diagnose") {
-  const errArg = process.argv.slice(3).join(" ");
-  diagnoseWithGemini(errArg).then((res) => {
-    console.log(res.diagnosis);
+  console.log(JSON.stringify(healMediaAssets(), null, 2));
+} else if (mode === "audit-secrets") {
+  await auditAndSyncSecrets();
+} else if (mode === "sync-secrets") {
+  // تمرير القيم عبر متغيرات البيئة: SYNC_YT_CLIENT_ID, SYNC_YT_CLIENT_SECRET, SYNC_YT_REFRESH_TOKEN, SYNC_GEMINI_API_KEY
+  await auditAndSyncSecrets({
+    YT_CLIENT_ID: process.env.SYNC_YT_CLIENT_ID,
+    YT_CLIENT_SECRET: process.env.SYNC_YT_CLIENT_SECRET,
+    YT_REFRESH_TOKEN: process.env.SYNC_YT_REFRESH_TOKEN,
+    GEMINI_API_KEY: process.env.SYNC_GEMINI_API_KEY,
   });
 } else if (mode === "exchange-code") {
   const codeArg = process.argv[3] || "";
   const clientIdArg = process.argv[4] || "";
-  exchangeAuthCodeForTokens(codeArg, clientIdArg).catch((err) => {
+  try {
+    await exchangeAuthCodeForTokens(codeArg, clientIdArg);
+  } catch (err) {
     console.error(`❌ ${err.message}`);
     process.exit(1);
-  });
-} else if (mode === "intervene") {
-  const issueArg = process.argv.slice(3).join(" ");
-  interveneOnFailure(issueArg);
+  }
 }
