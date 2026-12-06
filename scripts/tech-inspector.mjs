@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 const ROOT_DIR = process.cwd();
 const PUBLIC_DIR = path.join(ROOT_DIR, "public");
@@ -13,10 +14,10 @@ function ensureDir(dirPath) {
 }
 
 function maskValue(val) {
+  // لا يُعرض أي جزء من السر إطلاقاً (سجلات المستودعات العامة مرئية للجميع).
   const s = String(val || "").trim();
   if (!s) return "(غير مضبوط)";
-  if (s.length <= 10) return `*** (الطول: ${s.length})`;
-  return `${s.slice(0, 6)}...${s.slice(-6)} (الطول: ${s.length})`;
+  return `●●●● (موجود، الطول: ${s.length})`;
 }
 
 function getRepoInfo() {
@@ -244,64 +245,57 @@ export async function auditAndSyncSecrets(overrides = {}) {
   return report;
 }
 
-function createFallbackAudio(wavPath) {
-  try {
-    execSync(
-      `ffmpeg -f lavfi -i anullsrc=r=44100:cl=mono -t 10 -q:a 9 -acodec pcm_s16le "${wavPath}" -y`,
-      { stdio: "ignore" }
-    );
-    return fs.existsSync(wavPath) && fs.statSync(wavPath).size > 0;
-  } catch {
-    return false;
-  }
+function measureAudio(wavPath) {
+  const r = spawnSync(
+    "ffmpeg",
+    ["-hide_banner", "-i", wavPath, "-af", "volumedetect", "-f", "null", "-"],
+    { encoding: "utf8" }
+  );
+  const text = r.stderr || "";
+  const mean = parseFloat((text.match(/mean_volume:\s*(-?[\d.]+) dB/) || [])[1]);
+  const max = parseFloat((text.match(/max_volume:\s*(-?[\d.]+) dB/) || [])[1]);
+  return { mean, max };
 }
 
+// يفحص ملفات الصوت والتوقيت ولا يصنع بدائل صامتة أبداً.
+// ok=false تعني أن هناك مشكلة حقيقية يجب أن توقف خط الإنتاج.
 export function healMediaAssets() {
   ensureDir(PUBLIC_DIR);
   ensureDir(OUT_DIR);
 
   const actions = [];
+  const problems = [];
   const wavPath = path.join(PUBLIC_DIR, "speech.wav");
   const timingPath = path.join(PUBLIC_DIR, "speech-timing.json");
 
-  const wavExists = fs.existsSync(wavPath) && fs.statSync(wavPath).size > 44;
-  if (!wavExists) {
-    const created = createFallbackAudio(wavPath);
-    actions.push(
-      created
-        ? "تم إنشاء ملف صوتي احتياطي صالح في public/speech.wav."
-        : "تعذر إنشاء ملف صوتي احتياطي تلقائياً."
-    );
+  if (!fs.existsSync(wavPath) || fs.statSync(wavPath).size <= 44) {
+    problems.push("ملف الصوت public/speech.wav غير موجود أو فارغ (لن يُنشأ بديل صامت).");
   } else {
-    actions.push("ملف public/speech.wav موجود وسليم.");
-  }
-
-  let timingValid = false;
-  if (fs.existsSync(timingPath)) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(timingPath, "utf8"));
-      if (parsed && typeof parsed === "object") {
-        timingValid = true;
-      }
-    } catch {
-      timingValid = false;
+    const { mean, max } = measureAudio(wavPath);
+    if (Number.isNaN(max) || max < -45) {
+      problems.push("ملف الصوت public/speech.wav صامت (لا يحتوي كلاماً مسموعاً).");
+    } else {
+      actions.push(`ملف الصوت موجود ومسموع (المتوسط ${mean} dB، الأعلى ${max} dB).`);
     }
   }
 
-  if (!timingValid) {
-    const fallbackTiming = {
-      durationInSeconds: 10,
-      words: [],
-      segments: [],
-      healedBy: "tech-inspector",
-    };
-    fs.writeFileSync(timingPath, JSON.stringify(fallbackTiming, null, 2), "utf8");
-    actions.push("تم إنشاء ملف توقيت احتياطي صالح في public/speech-timing.json.");
+  if (!fs.existsSync(timingPath)) {
+    problems.push("ملف التوقيت public/speech-timing.json غير موجود.");
   } else {
-    actions.push("ملف public/speech-timing.json موجود وصالح.");
+    try {
+      const parsed = JSON.parse(fs.readFileSync(timingPath, "utf8"));
+      if (parsed && parsed.fallbackUsed) {
+        problems.push("ملف التوقيت احتياطي (fallbackUsed) وليس من صوت حقيقي.");
+      } else {
+        actions.push("ملف التوقيت موجود وحقيقي.");
+      }
+    } catch {
+      problems.push("ملف التوقيت تالف (JSON غير صالح).");
+    }
   }
 
-  return { ok: true, actions };
+  problems.forEach((p) => console.warn("⛔ [الفاحص التقني] " + p));
+  return { ok: problems.length === 0, actions, problems };
 }
 
 export async function diagnoseWithGemini(errorText, contextInfo = {}) {
@@ -454,30 +448,36 @@ export async function exchangeAuthCodeForTokens(authCode, customClientId) {
   return tokenSummary;
 }
 
-const mode = process.argv[2] || "audit-secrets";
+const isMain =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-if (mode === "heal") {
-  console.log(JSON.stringify(healMediaAssets(), null, 2));
-} else if (mode === "audit-secrets") {
-  await auditAndSyncSecrets();
-} else if (mode === "sync-secrets") {
-  await auditAndSyncSecrets({
-    YT_CLIENT_ID: process.env.SYNC_YT_CLIENT_ID,
-    YT_CLIENT_SECRET: process.env.SYNC_YT_CLIENT_SECRET,
-    YT_REFRESH_TOKEN: process.env.SYNC_YT_REFRESH_TOKEN,
-    GEMINI_API_KEY: process.env.SYNC_GEMINI_API_KEY,
-  });
-} else if (mode === "diagnose") {
-  const errArg = process.argv.slice(3).join(" ");
-  const res = await diagnoseWithGemini(errArg);
-  console.log(res.diagnosis);
-} else if (mode === "exchange-code") {
-  const codeArg = process.argv[3] || "";
-  const clientIdArg = process.argv[4] || "";
-  try {
-    await exchangeAuthCodeForTokens(codeArg, clientIdArg);
-  } catch (err) {
-    console.error(`❌ ${err.message}`);
-    process.exit(1);
+if (isMain) {
+  const mode = process.argv[2] || "audit-secrets";
+
+  if (mode === "heal") {
+    console.log(JSON.stringify(healMediaAssets(), null, 2));
+  } else if (mode === "audit-secrets") {
+    await auditAndSyncSecrets();
+  } else if (mode === "sync-secrets") {
+    await auditAndSyncSecrets({
+      YT_CLIENT_ID: process.env.SYNC_YT_CLIENT_ID,
+      YT_CLIENT_SECRET: process.env.SYNC_YT_CLIENT_SECRET,
+      YT_REFRESH_TOKEN: process.env.SYNC_YT_REFRESH_TOKEN,
+      GEMINI_API_KEY: process.env.SYNC_GEMINI_API_KEY,
+    });
+  } else if (mode === "diagnose") {
+    const errArg = process.argv.slice(3).join(" ");
+    const res = await diagnoseWithGemini(errArg);
+    console.log(res.diagnosis);
+  } else if (mode === "exchange-code") {
+    const codeArg = process.argv[3] || "";
+    const clientIdArg = process.argv[4] || "";
+    try {
+      await exchangeAuthCodeForTokens(codeArg, clientIdArg);
+    } catch (err) {
+      console.error(`❌ ${err.message}`);
+      process.exit(1);
+    }
   }
 }
