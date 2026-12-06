@@ -4,8 +4,13 @@ on:
   push:
     branches:
       - main
+    paths:
+      - "src/**"
+      - "scripts/**"
+      - "public/**"
+      - "package.json"
+      - ".github/workflows/render.yml"
   workflow_dispatch:
-
 jobs:
   render:
     runs-on: ubuntu-latest
