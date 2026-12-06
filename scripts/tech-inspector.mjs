@@ -80,6 +80,71 @@ export function healMediaAssets() {
   };
 }
 
+export async function exchangeAuthCodeForTokens(authCode, customClientId) {
+  ensureDir(OUT_DIR);
+  const code = String(authCode || "").trim();
+  const clientId = String(
+    customClientId ||
+      process.env.YT_CLIENT_ID ||
+      "735674290607-85p4u1gfdbndrf5tu8kt5asfs0f7uohc.apps.googleusercontent.com"
+  ).trim();
+  const clientSecret = String(process.env.YT_CLIENT_SECRET || "").trim();
+
+  if (!code) {
+    throw new Error("لم يتم تمرير رمز التفويض (authCode) لاستبداله.");
+  }
+
+  const params = new URLSearchParams({
+    code,
+    client_id: clientId,
+    redirect_uri: "https://developers.google.com/oauthplayground",
+    grant_type: "authorization_code",
+  });
+
+  if (clientSecret) {
+    params.set("client_secret", clientSecret);
+  }
+
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: params,
+  });
+
+  const data = await res.json();
+  if (!res.ok || data.error) {
+    const errMsg = data?.error_description || data?.error || `HTTP ${res.status}`;
+    throw new Error(`فشل استبدال رمز التفويض: ${errMsg}`);
+  }
+
+  const tokenSummary = {
+    exchangedAt: new Date().toISOString(),
+    hasAccessToken: Boolean(data.access_token),
+    hasRefreshToken: Boolean(data.refresh_token),
+    refreshToken: data.refresh_token || "",
+    expiresIn: data.expires_in || null,
+    scope: data.scope || "",
+  };
+
+  fs.writeFileSync(
+    path.join(OUT_DIR, "oauth-token-result.json"),
+    JSON.stringify(tokenSummary, null, 2),
+    "utf8"
+  );
+
+  console.log("🛠️ [الفاحص التقني] تم استبدال رمز التفويض بنجاح.");
+  if (data.refresh_token) {
+    console.log("🔑 انسخ قيمة YT_REFRESH_TOKEN التالية وضعها في GitHub Secrets:");
+    console.log(data.refresh_token);
+  } else {
+    console.log(
+      "⚠️ لم يُرجع Google حقل refresh_token؛ تأكد أن التفويض تم مع access_type=offline وprompt=consent أو أعد التفويض لحساب القناة."
+    );
+  }
+
+  return tokenSummary;
+}
+
 export async function verifyGeminiKey() {
   const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
   if (!apiKey) {
@@ -175,7 +240,7 @@ export async function diagnoseWithGemini(errorText, contextInfo = {}) {
   }
 
   const prompt = [
-    "أنت الفاحص التقني لمشروع إنتاج فيديوهات يوتيوب عبر GitHub Actions وRemotion وNode.js وFFmpeg.",
+    "أنت الفاحص التقني بصلاحية التدخل المباشر لمشروع إنتاج فيديوهات يوتيوب عبر GitHub Actions وRemotion وNode.js وFFmpeg.",
     "المستخدم يعمل من الجوال ويفضل حلولاً مباشرة وكوداً كاملاً جاهزاً للنسخ واللصق.",
     "حلّل الخطأ التالي بدقة، واذكر السبب المباشر، وخطوات الإصلاح العملية، وأي كود كامل مقترح إن لزم.",
     "",
@@ -242,82 +307,40 @@ export async function diagnoseWithGemini(errorText, contextInfo = {}) {
   }
 }
 
-export async function createUserOfficeAndHandover(issueText) {
+export async function interveneOnFailure(issueText) {
   ensureDir(OUT_DIR);
+  healMediaAssets();
   const keyCheck = await verifyGeminiKey();
-  const problemSummary =
+  const problem =
     String(issueText || "").trim() ||
-    "تعذر تجديد access_token لرفع الفيديو خاصاً على يوتيوب بسبب 401 invalid_client (The OAuth client was not found).";
+    "تعذر إتمام مصادقة أو رفع الفيديو على يوتيوب بسبب إعدادات OAuth أو تعليق OAuth Playground.";
 
-  const geminiDiag = await diagnoseWithGemini(problemSummary, {
-    ownerOffice: "مكتب المستخدم الخاص",
+  const diag = await diagnoseWithGemini(problem, {
+    authority: "full_inspector_intervention",
     geminiKeyStatus: keyCheck,
+    hasClientId: Boolean((process.env.YT_CLIENT_ID || "").trim()),
+    hasRefreshToken: Boolean((process.env.YT_REFRESH_TOKEN || "").trim()),
   });
 
-  const options = [
-    {
-      id: "option-1",
-      title: "الخيار 1: توحيد عميل OAuth داخل Google Cloud وتحديث الأسرار",
-      details:
-        "إنشاء OAuth Client ID جديد وصحيح في نفس مشروع Google Cloud مع تفعيل YouTube Data API v3، ثم استخراج Refresh Token جديد لنفس القناة وتحديث YT_CLIENT_ID وYT_CLIENT_SECRET وYT_REFRESH_TOKEN في GitHub Secrets.",
-    },
-    {
-      id: "option-2",
-      title: "الخيار 2: جعل الرفع الخاص اختيارياً/غير معطّل للمسار مؤقتاً",
-      details:
-        "حفظ الفيديو out/output.mp4 وتقرير النشر في Artifacts وإنهاء المسار بنجاح حتى يتم تجهيز مفاتيح OAuth دون إيقاف خط الإنتاج.",
-    },
-  ];
-
-  const officePayload = {
-    createdAt: new Date().toISOString(),
-    officeName: "مكتب المستخدم الخاص — حكايا الإيمان",
-    preparedBy: "الفاحص التقني",
-    handedOverTo: "المدير التنفيذي",
-    geminiKeyCheck: keyCheck,
-    problemReport: {
-      summary: problemSummary,
-      aiDiagnosis: geminiDiag.diagnosis,
-    },
-    solutionOptions: options,
-    directorDiscussionPrompt:
-      "أهلاً بك داخل مكتبك الخاص. التقرير وصلني من الفاحص التقني: الفيديو جاهز والمفتاح تم فحصه، والعائق الوحيد هو تطابق بيانات OAuth لرفع يوتيوب. أي خيار نعتمد الآن؟",
+  const interventionReport = {
+    intervenedAt: new Date().toISOString(),
+    authorityGranted: true,
+    geminiKeyStatus: keyCheck,
+    issue: problem,
+    diagnosis: diag.diagnosis,
+    nextAction:
+      "مرّر رمز التفويض (authCode) إلى الأمر exchange-code لاستخراج refresh_token مباشرة، ثم ضعه في YT_REFRESH_TOKEN وأعد تشغيل الرفع.",
   };
 
-  const officeJsonPath = path.join(OUT_DIR, "my-office.json");
-  const officeMdPath = path.join(OUT_DIR, "my-office.md");
+  fs.writeFileSync(
+    path.join(OUT_DIR, "inspector-intervention.json"),
+    JSON.stringify(interventionReport, null, 2),
+    "utf8"
+  );
 
-  fs.writeFileSync(officeJsonPath, JSON.stringify(officePayload, null, 2), "utf8");
-
-  const mdLines = [
-    "# مكتب المستخدم الخاص — حكايا الإيمان",
-    "",
-    `- **تاريخ الإنشاء:** ${officePayload.createdAt}`,
-    `- **معد التقرير:** ${officePayload.preparedBy}`,
-    `- **المستلم:** ${officePayload.handedOverTo}`,
-    `- **حالة مفتاح Google AI Studio:** ${keyCheck.message}`,
-    "",
-    "## 1. تقرير المشكلة من الفاحص التقني",
-    problemSummary,
-    "",
-    "### تشخيص إضافي",
-    geminiDiag.diagnosis,
-    "",
-    "## 2. خيارات الحل المقدمة للمدير التنفيذي",
-    ...options.map((o) => `- **${o.title}:** ${o.details}`),
-    "",
-    "## 3. نقاش المدير التنفيذي داخل مكتبك",
-    `> ${officePayload.directorDiscussionPrompt}`,
-  ];
-
-  fs.writeFileSync(officeMdPath, mdLines.join("\n"), "utf8");
-
-  console.log("🏢 [الفاحص التقني] تم إنشاء مكتبك الخاص: out/my-office.md و out/my-office.json");
-  console.log(`🔑 فحص مفتاح Google AI Studio: ${keyCheck.message}`);
-  console.log("📨 [الفاحص التقني -> المدير التنفيذي] تم تسليم تقرير المشكلة وخيارات الحل.");
-  console.log("👔 [المدير التنفيذي داخل مكتبك]: " + officePayload.directorDiscussionPrompt);
-
-  return officePayload;
+  console.log("🛡️ [الفاحص التقني بصلاحية التدخل] تم فحص الملفات وتجهيز خطة المعالجة المباشرة.");
+  console.log(diag.diagnosis);
+  return interventionReport;
 }
 
 const mode = process.argv[2] || "heal";
@@ -333,7 +356,14 @@ if (mode === "heal") {
   diagnoseWithGemini(errArg).then((res) => {
     console.log(res.diagnosis);
   });
-} else if (mode === "office") {
+} else if (mode === "exchange-code") {
+  const codeArg = process.argv[3] || "";
+  const clientIdArg = process.argv[4] || "";
+  exchangeAuthCodeForTokens(codeArg, clientIdArg).catch((err) => {
+    console.error(`❌ ${err.message}`);
+    process.exit(1);
+  });
+} else if (mode === "intervene") {
   const issueArg = process.argv.slice(3).join(" ");
-  createUserOfficeAndHandover(issueArg);
+  interveneOnFailure(issueArg);
 }
