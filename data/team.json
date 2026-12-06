@@ -59,10 +59,10 @@
       "id": "inspector",
       "name": "المفتش الفني",
       "role": "يفحص الفيديو (الصوت والمدة والإطارات) قبل النشر",
-      "script": "scripts/tech-inspector.mjs",
+      "script": "scripts/inspect-video.mjs",
       "stage": 7,
       "status": "idle",
-      "source": null
+      "source": { "workflow": "Render Video", "step": "Inspect video" }
     },
     {
       "id": "publisher",
