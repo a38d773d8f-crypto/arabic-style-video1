@@ -47,11 +47,12 @@
   .badge.failed { background: var(--fail); }
   .role { color: var(--muted); font-size: 14px; line-height: 1.6; }
   .file { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--muted); direction: ltr; text-align: left; overflow-x: auto; }
+  .meta { color: var(--muted); font-size: 12px; }
   .error { padding: 12px; color: var(--fail); font-size: 14px; }
   .run { display: grid; gap: 4px; text-decoration: none; color: inherit; }
-  .run .title { font-size: 15px; font-weight: 600; }
-  .meta { color: var(--muted); font-size: 12px; }
+  .run .title { font-size: 15px; font-weight: 600; flex: 1; }
   .banner { border-width: 2px; }
+  .grid { display: grid; gap: 12px; }
   button {
     font: inherit; padding: 10px 16px; border-radius: 10px; cursor: pointer;
     border: 1px solid var(--line); background: var(--card); color: var(--text);
@@ -70,22 +71,24 @@
   </section>
 
   <h2>الموظفون</h2>
-  <div id="list" style="display:grid;gap:12px"></div>
+  <div id="list" class="grid"></div>
 
   <h2>آخر التشغيلات</h2>
-  <div id="runs" style="display:grid;gap:12px"></div>
+  <div id="runs" class="grid"></div>
 
   <button id="refresh" type="button">تحديث الآن</button>
 </main>
 
 <script>
   const LABELS = {
-    idle: "جاهز", running: "يعمل", done: "نجح", failed: "فشل", cancelled: "أُلغي"
+    idle: "جاهز", running: "يعمل", done: "نجح", failed: "فشل",
+    cancelled: "أُلغي", skipped: "تخطّى"
   };
   const owner = location.hostname.split(".")[0];
   const repo = location.pathname.split("/")[1];
-  const RUNS_URL = "https://api.github.com/repos/" + owner + "/" + repo + "/actions/runs?per_page=10";
+  const API = "https://api.github.com/repos/" + owner + "/" + repo + "/actions/";
   const rtf = new Intl.RelativeTimeFormat("ar", { numeric: "auto" });
+  let team = null;
 
   function el(tag, cls, text) {
     const n = document.createElement(tag);
@@ -103,6 +106,13 @@
     return rtf.format(Math.round(s / 86400), "day");
   }
 
+  async function getJSON(url) {
+    const res = await fetch(url, { headers: { Accept: "application/vnd.github+json" } });
+    if (res.status === 403) throw new Error("تجاوزت حد الطلبات المؤقت، حاول بعد قليل");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return res.json();
+  }
+
   function runState(r) {
     if (r.status !== "completed") return "running";
     if (r.conclusion === "success") return "done";
@@ -110,32 +120,33 @@
     return "failed";
   }
 
+  function stepState(s) {
+    if (s.status === "in_progress") return "running";
+    if (s.status !== "completed") return "idle";
+    if (s.conclusion === "success") return "done";
+    if (s.conclusion === "skipped") return "skipped";
+    if (s.conclusion === "cancelled") return "cancelled";
+    return "failed";
+  }
+
   function badge(state) {
     return el("span", "badge " + state, LABELS[state] || LABELS.idle);
   }
 
-  function employeeCard(e) {
+  function employeeCard(e, info) {
     const c = el("section", "card");
     const top = el("div", "top");
-    top.append(el("div", "num", String(e.stage)), el("div", "name", e.name));
-    top.append(badge(LABELS[e.status] ? e.status : "idle"));
+    const state = e.source && info ? info.state : "idle";
+    top.append(el("div", "num", String(e.stage)), el("div", "name", e.name), badge(state));
     c.append(top, el("div", "role", e.role), el("div", "file", e.script));
-    return c;
-  }
-
-  async function loadTeam() {
-    const list = document.getElementById("list");
-    try {
-      const res = await fetch("../data/team.json", { cache: "no-store" });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      const data = await res.json();
-      document.getElementById("title").textContent = "غرفة عمليات " + data.channel;
-      const emps = [...data.employees].sort((a, b) => a.stage - b.stage);
-      document.getElementById("count").textContent = emps.length + " موظفين في خط الإنتاج";
-      list.replaceChildren(...emps.map(employeeCard));
-    } catch (err) {
-      list.replaceChildren(el("div", "error", "تعذّر تحميل data/team.json: " + err.message));
+    if (!e.source) {
+      c.append(el("div", "meta", "غير مربوط بعد"));
+    } else if (info) {
+      c.append(el("div", "meta", e.source.workflow + " ← " + e.source.step + " · " + ago(info.run.run_started_at || info.run.created_at)));
+    } else {
+      c.append(el("div", "meta", e.source.workflow + " ← " + e.source.step + " · لا يوجد تشغيل حديث"));
     }
+    return c;
   }
 
   function runCard(r) {
@@ -147,39 +158,21 @@
     }
     const top = el("div", "top");
     top.append(el("div", "title", r.display_title || r.name), badge(runState(r)));
-    top.firstChild.style.flex = "1";
     a.append(top, el("div", "meta", r.name + " · " + r.head_branch + " · " + ago(r.run_started_at || r.created_at)));
     return a;
   }
 
-  async function loadRuns() {
+  async function refresh() {
+    const list = document.getElementById("list");
     const runsBox = document.getElementById("runs");
     const banner = document.getElementById("banner");
-    try {
-      const res = await fetch(RUNS_URL, { headers: { Accept: "application/vnd.github+json" } });
-      if (res.status === 403) throw new Error("تجاوزت حد الطلبات المؤقت، حاول بعد قليل");
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      const data = await res.json();
-      const runs = data.workflow_runs || [];
-      if (!runs.length) {
-        banner.replaceChildren(el("div", "role", "لا توجد تشغيلات بعد."));
-        runsBox.replaceChildren();
-        return;
-      }
-      const last = runs[0];
-      const top = el("div", "top");
-      top.append(el("div", "name", "آخر تشغيل: " + (last.display_title || last.name)), badge(runState(last)));
-      banner.replaceChildren(top, el("div", "meta", last.name + " · " + ago(last.run_started_at || last.created_at)));
-      runsBox.replaceChildren(...runs.map(runCard));
-    } catch (err) {
-      banner.replaceChildren(el("div", "error", "تعذّر تحميل التشغيلات: " + err.message));
-    }
-  }
 
-  document.getElementById("refresh").addEventListener("click", loadRuns);
-  loadTeam();
-  loadRuns();
-  setInterval(loadRuns, 120000);
-</script>
-</body>
-</html>
+    if (!team) {
+      try {
+        const res = await fetch("../data/team.json", { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        team = await res.json();
+        document.getElementById("title").textContent = "غرفة عمليات " + team.channel;
+        document.getElementById("count").textContent = team.employees.length + " موظفين في خط الإنتاج";
+      } catch (err) {
+        list.replaceChildren(el("div", "error", "تعذّر تحميل
