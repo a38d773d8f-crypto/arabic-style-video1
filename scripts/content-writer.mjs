@@ -17,13 +17,14 @@ const metadataPath = path.join(outDir, "metadata.txt");
 const historyPath = path.join(analyticsDir, "episodes-history.json");
 const writerReportPath = path.join(outDir, "writer-report.json");
 
-const MAX_ATTEMPTS = 2;
+const MAX_ATTEMPTS = 3;
+// ask: ما نطلبه من النموذج (ضيق). accept: ما نقبله فعلاً (واسع، لأن النموذج يخطئ في عدّ الكلمات بكلمة أو اثنتين).
+// المجموع هو الحد الصارم لأنه يحدد طول الصوت (نحو كلمتين في الثانية والفيديو 35 ثانية).
 const LIMITS = {
-  hook: [6, 11],
-  tension: [14, 22],
-  turning: [12, 19],
-  relief: [10, 17],
-  total: 66, // الصوت نحو كلمتين في الثانية والفيديو 35 ثانية
+  ask: { hook: [6, 11], tension: [14, 22], turning: [12, 19], relief: [10, 17], total: 62 },
+  accept: { hook: [5, 13], tension: [12, 26], turning: [10, 22], relief: [9, 20] },
+  total: 66,
+  totalMin: 40,
 };
 const BASE_TAGS = "#حكايا_الإيمان #قصص_الأنبياء #حسن_الظن_بالله #راحة_القلب #Shorts";
 
@@ -364,7 +365,7 @@ function writerPrompt(topic, previousErrors) {
     "2. لا تقتبس آيات ولا أحاديث ولا تنقل نصاً عن أحد (تُعرض الآية على الشاشة بشكل منفصل). لا تنسب لأي نبي قولاً أو فعلاً غير الوارد في الحقائق.",
     "3. اذكر الأنبياء بوقار واتبع اسم النبي بـ (عليه السلام) عند أول ذكر، وبـ (صلى الله عليه وسلم) لنبينا محمد، و(رضي الله عنه) للصحابي. لا تصف شكل أي نبي أو صحابي.",
     "4. لا مبالغات ولا أرقام ولا تفاصيل غير مؤكدة ولا حكم على أشخاص.",
-    `5. عدد الكلمات: المشهد 1 (سؤال يشدّ الانتباه) من ${LIMITS.hook[0]} إلى ${LIMITS.hook[1]}، المشهد 2 (الشدة) من ${LIMITS.tension[0]} إلى ${LIMITS.tension[1]}، المشهد 3 (اللجوء والتحول) من ${LIMITS.turning[0]} إلى ${LIMITS.turning[1]}، المشهد 4 (الفرج والعبرة) من ${LIMITS.relief[0]} إلى ${LIMITS.relief[1]}. المجموع لا يتجاوز ${LIMITS.total - 2} كلمة.`,
+    `5. عدد الكلمات (عدّها بدقة، وكلمات الترضّي والصلاة على النبي تُحسب): المشهد 1 (سؤال يشدّ الانتباه) من ${LIMITS.ask.hook[0]} إلى ${LIMITS.ask.hook[1]}، المشهد 2 (الشدة) من ${LIMITS.ask.tension[0]} إلى ${LIMITS.ask.tension[1]}، المشهد 3 (اللجوء والتحول) من ${LIMITS.ask.turning[0]} إلى ${LIMITS.ask.turning[1]}، المشهد 4 (الفرج والعبرة) من ${LIMITS.ask.relief[0]} إلى ${LIMITS.ask.relief[1]}. المجموع لا يتجاوز ${LIMITS.ask.total} كلمة.`,
     "6. لا تكتب جملة (اكتب الحمد لله) فالقالب يضيفها.",
     "7. كل كلمة في highlights يجب أن تكون نصاً حرفياً موجوداً داخل نص مشهدها.",
     "",
@@ -415,11 +416,13 @@ export function validateScript(raw, topic) {
   for (const k of ["hook", "tension", "turning", "relief"]) {
     const n = wordCount(s[k]);
     total += n;
-    if (n < LIMITS[k][0] || n > LIMITS[k][1]) errors.push(`عدد كلمات ${k} هو ${n} والمسموح ${LIMITS[k][0]} إلى ${LIMITS[k][1]}`);
+    const [lo, hi] = LIMITS.accept[k];
+    if (n < lo || n > hi) errors.push(`عدد كلمات ${k} هو ${n} والمسموح ${lo} إلى ${hi}`);
     if (FORBIDDEN.test(s[k])) errors.push(`المشهد ${k} يحتوي اقتباساً أو عبارة ممنوعة`);
     if (/[a-zA-Z]{3,}/.test(s[k])) errors.push(`المشهد ${k} يحتوي كلمات غير عربية`);
   }
   if (total > LIMITS.total) errors.push(`المجموع ${total} كلمة ويتجاوز ${LIMITS.total}`);
+  if (total < LIMITS.totalMin) errors.push(`المجموع ${total} كلمة وأقل من ${LIMITS.totalMin}`);
   if (s.title.length > 70) errors.push("العنوان أطول من 70 حرفاً");
   if (s.description.length > 400) errors.push("الوصف أطول من 400 حرف");
   if (FORBIDDEN.test(s.title) || FORBIDDEN.test(s.description)) errors.push("العنوان أو الوصف يحتوي اقتباساً أو عبارة ممنوعة");
@@ -649,7 +652,7 @@ async function main() {
     let errors = [];
     for (let attempt = 1; attempt <= MAX_ATTEMPTS && !script; attempt++) {
       report.attempts = attempt;
-      const gen = await gemini(writerPrompt(topic, errors), { temperature: attempt === 1 ? 0.7 : 0.4 });
+      const gen = await gemini(writerPrompt(topic, errors), { temperature: attempt === 1 ? 0.7 : attempt === 2 ? 0.4 : 0.2 });
       report.model = gen.model;
       let parsed;
       try { parsed = parseJson(gen.text); } catch (e) { errors = [e.message]; console.warn(`⚠️ محاولة ${attempt}: ${e.message}`); continue; }
