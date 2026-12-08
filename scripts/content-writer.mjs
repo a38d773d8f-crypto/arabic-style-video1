@@ -211,6 +211,27 @@ const TOPICS = [
   },
 ];
 
+// خطة الرسوم لكل قصة: رسم لكل مشهد من الأربعة (ضيق، شدة، لجوء، فرج) وشارة قصيرة فوقه.
+// لا وجوه ولا أشخاص: رموز طبيعية فقط (لا يُصوَّر الأنبياء ولا الصحابة).
+const VISUAL_PLAN = {
+  yunus: { art: ["night", "whale", "prayer", "dawn"], badges: ["لحظة ضيق", "ثلاث ظلمات", "نداء الدعاء", "نور الفرج"] },
+  ayyub: { art: ["night", "night", "prayer", "dawn"], badges: ["لحظة ضيق", "بلاء وصبر", "نداء الدعاء", "كشف الضر"] },
+  musa_sea: { art: ["desert", "sea", "prayer", "dawn"], badges: ["طريق الخروج", "البحر أمامهم", "اليقين", "النجاة"] },
+  ibrahim_fire: { art: ["night", "fire", "prayer", "dawn"], badges: ["قوم وأصنام", "النار", "التوكل", "برداً وسلاماً"] },
+  yusuf: { art: ["desert", "well", "night", "dawn"], badges: ["غيرة الإخوة", "الجب", "الصبر", "التمكين"] },
+  yaqub: { art: ["night", "night", "prayer", "dawn"], badges: ["حزن وفقد", "الصبر الجميل", "الشكوى لله", "اللقاء"] },
+  musa_madyan: { art: ["desert", "well", "prayer", "dawn"], badges: ["خروج خائف", "ماء مدين", "دعاء الحاجة", "الفرج"] },
+  maryam: { art: ["night", "palm", "prayer", "dawn"], badges: ["المخاض والوحدة", "النخلة", "التوكل", "الطمأنينة"] },
+  zakariyya: { art: ["night", "night", "prayer", "dawn"], badges: ["الشيب والكبر", "نداء خفي", "دعاء خفي", "البشارة"] },
+  nuh: { art: ["sea", "ship", "prayer", "dawn"], badges: ["دعوة طويلة", "السفينة", "الثبات", "النجاة"] },
+  khidr: { art: ["sea", "ship", "night", "dawn"], badges: ["رحلة العلم", "السفينة والغلام", "الصبر", "حكمة خفية"] },
+  hijra: { art: ["desert", "cave", "night", "dawn"], badges: ["الهجرة", "غار ثور", "لا تحزن", "السكينة"] },
+  kahf: { art: ["desert", "cave", "prayer", "dawn"], badges: ["فتية الإيمان", "الكهف", "دعاء الرحمة", "الثبات"] },
+  umm_musa: { art: ["night", "sea", "prayer", "dawn"], badges: ["خوف الأم", "اليم", "ربط على القلب", "رده إليها"] },
+  adam: { art: ["night", "night", "prayer", "dawn"], badges: ["الجنة والنهي", "الوسوسة", "التوبة", "القبول"] },
+};
+const GENERIC_PLAN = { art: ["night", "night", "prayer", "dawn"], badges: ["لحظة ضيق", "اشتداد الكرب", "نداء الدعاء", "نور الفرج"] };
+
 // أسماء الأنبياء وما يلحقها عند أول ذكر
 const HONORIFICS = [
   ["يونس", "عليه السلام"], ["أيوب", "عليه السلام"], ["موسى", "عليه السلام"], ["الخضر", "عليه السلام"],
@@ -442,6 +463,55 @@ export function validateScript(raw, topic) {
   return { errors, script: s };
 }
 
+// ───────────── التشكيل: يحسّن نطق الصوت. الشاشة تُجرّد التشكيل تلقائياً ─────────────
+const MARKS = /[\u064B-\u0652]/g;
+const LETTERS = /[\u0621-\u064A]/g;
+const norm = (t) => stripTashkeel(t).replace(/\s+/g, " ").trim();
+
+export function diacriticsLookReal(text) {
+  const letters = (String(text).match(LETTERS) || []).length;
+  const marks = (String(text).match(MARKS) || []).length;
+  return letters > 0 && marks / letters >= 0.6;
+}
+
+function diacritizePrompt(parts, previousErrors) {
+  return [
+    "شكّل النصوص العربية التالية تشكيلاً كاملاً ودقيقاً كما تُقرأ بالفصحى السليمة (الشدة والتنوين وحركة آخر الكلمة وحروف المد).",
+    "ممنوع منعاً باتاً تغيير أي حرف أو كلمة أو ترتيب أو علامة ترقيم، ولا تضف ولا تحذف شيئاً: التغيير الوحيد المسموح هو إضافة الحركات.",
+    "اكتب لفظ الجلالة وأسماء الأنبياء والأعلام بتشكيلها الصحيح.",
+    'أخرج JSON فقط بنفس المفاتيح: {"hook":"","tension":"","turning":"","relief":""}',
+    previousErrors?.length ? `أخطاء المحاولة السابقة، صححها:\n${previousErrors.map((e) => `- ${e}`).join("\n")}` : "",
+    JSON.stringify(parts),
+  ].filter(Boolean).join("\n");
+}
+
+// يُرجع النص المشكَّل لكل مشهد، أو null إن تعذر (فيُستخدم النص بلا تشكيل مع تنبيه)
+export async function diacritizeScript(plain, ask = gemini) {
+  const keys = ["hook", "tension", "turning", "relief"];
+  const parts = Object.fromEntries(keys.map((k) => [k, plain[k]]));
+  let errors = [];
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = parseJson((await ask(diacritizePrompt(parts, errors), { temperature: 0 })).text);
+      const out = {};
+      const bad = [];
+      for (const k of keys) {
+        const v = String(res?.[k] || "").trim();
+        if (norm(v) !== norm(plain[k])) bad.push(`المشهد ${k}: تغيّرت الحروف أو الكلمات (يجب إضافة الحركات فقط)`);
+        else if (!diacriticsLookReal(v)) bad.push(`المشهد ${k}: التشكيل ناقص (يجب تشكيل كل كلمة)`);
+        out[k] = v;
+      }
+      if (!bad.length) return out;
+      errors = bad;
+      console.warn(`⚠️ تشكيل، محاولة ${attempt}: ${bad.join(" | ")}`);
+    } catch (e) {
+      errors = [e.message];
+      console.warn(`⚠️ تشكيل، محاولة ${attempt}: ${e.message}`);
+    }
+  }
+  return null;
+}
+
 // نص عام آمن (لا قصة) يُستخدم فقط إن فعّلت ALLOW_TEMPLATE_FALLBACK=1
 function genericScript(topicTitle) {
   return {
@@ -463,6 +533,8 @@ export function buildFiles(topic, s) {
   const verse = topic.ayah ? `﴿${topic.ayah.text}﴾ — ${topic.ayah.ref}` : "بالدعاء وحسن الظن بالله";
   const shortTitle = `${s.title.slice(0, 70)} 🤍 #حكايا_الإيمان`.slice(0, 100);
   const j = JSON.stringify;
+  const v = s.voice || s; // نص الصوت (مشكَّل إن توفر)
+  const plan = VISUAL_PLAN[topic.id] || GENERIC_PLAN;
 
   const tsContent = `export interface EpisodeCue {
   id: string;
@@ -477,11 +549,16 @@ export function buildFiles(topic, s) {
   showSourceNote?: boolean;
 }
 
+export type ArtKind =
+  | "cliff" | "whale" | "prayer" | "dawn"
+  | "cave" | "sea" | "ship" | "fire" | "well" | "desert" | "palm" | "night";
+
 export interface EpisodeScene {
   id: string;
   headline: string;
   supportingText?: string;
   badgeText?: string;
+  art?: ArtKind;
   narration: string;
   durationInFrames: number;
   highlightWords: string[];
@@ -517,7 +594,7 @@ export const cues: EpisodeCue[] = [
     startSec: 0,
     endSec: 3,
     durationInFrames: 90,
-    text: ${j(s.hook)},
+    text: ${j(v.hook)},
     headline: ${j(displayTitle)},
     supportingText: "توقف لحظة وتأمل",
     highlightWords: ${j(s.highlights.hook)},
@@ -528,7 +605,7 @@ export const cues: EpisodeCue[] = [
     startSec: 3,
     endSec: 15,
     durationInFrames: 360,
-    text: ${j(s.tension)},
+    text: ${j(v.tension)},
     headline: ${j(s.headlines.tension)},
     supportingText: ${j(topic.title)},
     highlightWords: ${j(s.highlights.tension)},
@@ -539,7 +616,7 @@ export const cues: EpisodeCue[] = [
     startSec: 15,
     endSec: 25,
     durationInFrames: 300,
-    text: ${j(s.turning)},
+    text: ${j(v.turning)},
     headline: ${j(s.headlines.turning)},
     supportingText: ${j(verse)},
     highlightWords: ${j(s.highlights.turning)},
@@ -550,7 +627,7 @@ export const cues: EpisodeCue[] = [
     startSec: 25,
     endSec: 35,
     durationInFrames: 300,
-    text: ${j(s.relief)},
+    text: ${j(v.relief)},
     headline: ${j(s.headlines.relief)},
     supportingText: "ومن ضاقت به الدنيا فليستعن بالله",
     highlightWords: ${j(s.highlights.relief)},
@@ -562,36 +639,44 @@ export const cues: EpisodeCue[] = [
 export const scenes: EpisodeScene[] = [
   {
     id: "scene-1-hook",
+    art: ${j(plan.art[0])},
+    badgeText: ${j(plan.badges[0])},
     headline: ${j(displayTitle)},
     supportingText: "توقف لحظة وتأمل",
-    narration: ${j(s.hook)},
+    narration: ${j(v.hook)},
     durationInFrames: 90,
     highlightWords: ${j(s.highlights.hook)},
     visualTheme: "hook99",
   },
   {
     id: "scene-2-tension",
+    art: ${j(plan.art[1])},
+    badgeText: ${j(plan.badges[1])},
     headline: ${j(s.headlines.tension)},
     supportingText: ${j(topic.title)},
-    narration: ${j(s.tension)},
+    narration: ${j(v.tension)},
     durationInFrames: 360,
     highlightWords: ${j(s.highlights.tension)},
     visualTheme: "shock100",
   },
   {
     id: "scene-3-turning",
+    art: ${j(plan.art[2])},
+    badgeText: ${j(plan.badges[2])},
     headline: ${j(s.headlines.turning)},
     supportingText: ${j(verse)},
-    narration: ${j(s.turning)},
+    narration: ${j(v.turning)},
     durationInFrames: 300,
     highlightWords: ${j(s.highlights.turning)},
     visualTheme: "path",
   },
   {
     id: "scene-4-relief",
+    art: ${j(plan.art[3])},
+    badgeText: ${j(plan.badges[3])},
     headline: ${j(s.headlines.relief)},
     supportingText: "ومن ضاقت به الدنيا فليستعن بالله",
-    narration: ${j(s.relief)},
+    narration: ${j(v.relief)},
     durationInFrames: 300,
     highlightWords: ${j(s.highlights.relief)},
     visualTheme: "mercy",
@@ -674,6 +759,14 @@ async function main() {
       }
       script = v.script;
       report.usedGemini = true;
+      const voice = await diacritizeScript(script);
+      if (voice) {
+        script.voice = voice;
+        report.diacritized = true;
+      } else {
+        report.diacritized = false;
+        console.warn("⚠️ تعذر التشكيل الموثوق: سيُستخدم النص بلا تشكيل (قد يتأثر النطق).");
+      }
     }
     if (!script) throw new Error(`لم يُعتمد سيناريو بعد ${MAX_ATTEMPTS} محاولات. آخر الملاحظات: ${errors.join(" | ")}`);
   } catch (err) {
