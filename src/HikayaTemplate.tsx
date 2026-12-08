@@ -39,6 +39,19 @@ interface SpeechTimingData {
 const stripArabicDiacritics = (input: string) =>
   input.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, "");
 
+// مسار موجة متكرر (دورته 200) يُزاح أفقياً لتبدو متحركة بسلاسة
+const wavePath = (y: number, amp: number) => {
+  let d = `M -400 ${y} Q -350 ${y - amp} -300 ${y}`;
+  for (let x = -200; x <= 1000; x += 100) d += ` T ${x} ${y}`;
+  return d;
+};
+
+const STAR_POINTS: Array<[number, number, number]> = [
+  [90, 60, 2.2], [170, 120, 1.6], [250, 48, 2.4], [330, 100, 1.8],
+  [430, 42, 2.2], [520, 112, 1.6], [690, 150, 2], [770, 72, 2.2],
+  [130, 175, 1.4], [575, 62, 1.8], [40, 110, 1.6], [480, 160, 1.4],
+];
+
 const SceneRectangleIllustration: React.FC<{
   theme: EpisodeScene["visualTheme"];
   palette: HikayaEpisodeProps["palette"];
@@ -46,7 +59,9 @@ const SceneRectangleIllustration: React.FC<{
   progress: number;
   frame: number;
   sceneIndex: number;
-}> = ({ theme, palette, isDark, progress, frame, sceneIndex }) => {
+  art?: string;
+  badgeText?: string;
+}> = ({ theme, palette, isDark, progress, frame, sceneIndex, art, badgeText }) => {
   const drift = interpolate(progress, [0, 1], [-1, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
@@ -54,14 +69,36 @@ const SceneRectangleIllustration: React.FC<{
   const floatY = Math.sin(frame * 0.08 + sceneIndex) * 8;
   const isMercy = theme === "mercy";
 
+  const kind =
+    art ||
+    (theme === "hook99"
+      ? "cliff"
+      : theme === "shock100"
+      ? "whale"
+      : theme === "path"
+      ? "prayer"
+      : "dawn");
+
+  const starNodes = STAR_POINTS.map(([x, y, r], i) => (
+    <circle
+      key={`s${i}`}
+      cx={x}
+      cy={y}
+      r={r}
+      fill="#F6EFE4"
+      fillOpacity={0.4 + 0.45 * Math.abs(Math.sin(frame * 0.07 + i * 1.7))}
+    />
+  ));
+
   const badgeLabel =
-    theme === "hook99"
+    badgeText ||
+    (theme === "hook99"
       ? "لحظة ضيق"
       : theme === "shock100"
-      ? "ثلاث ظلمات"
+      ? "اشتداد الكرب"
       : theme === "path"
       ? "نداء الدعاء"
-      : "نور الفرج";
+      : "نور الفرج");
 
   return (
     <div
@@ -114,7 +151,7 @@ const SceneRectangleIllustration: React.FC<{
           fill={`url(#glow-${sceneIndex})`}
         />
 
-        {theme === "hook99" && (
+        {kind === "cliff" && (
           <g transform={`translate(${drift * 18}, ${floatY * 0.5})`}>
             <path
               d="M 480 250 L 660 175 L 770 210 L 820 360 L 450 360 Z"
@@ -139,7 +176,7 @@ const SceneRectangleIllustration: React.FC<{
           </g>
         )}
 
-        {theme === "shock100" && (
+        {kind === "whale" && (
           <g transform={`translate(${drift * 22}, ${floatY * 0.6})`}>
             <ellipse
               cx="410"
@@ -172,7 +209,7 @@ const SceneRectangleIllustration: React.FC<{
           </g>
         )}
 
-        {theme === "path" && (
+        {kind === "prayer" && (
           <g transform={`translate(${drift * 16}, ${floatY * 0.5})`}>
             <circle
               cx="410"
@@ -202,7 +239,7 @@ const SceneRectangleIllustration: React.FC<{
           </g>
         )}
 
-        {theme === "mercy" && (
+        {kind === "dawn" && (
           <g transform={`translate(${drift * 14}, ${floatY * 0.4})`}>
             <circle cx="410" cy="135" r="58" fill="#E9B84A" />
             <circle
@@ -231,6 +268,295 @@ const SceneRectangleIllustration: React.FC<{
               fill="#28466E"
               fillOpacity="0.28"
             />
+          </g>
+        )}
+
+        {kind === "night" && (
+          <g transform={`translate(${drift * 10}, ${floatY * 0.3})`}>
+            {starNodes}
+            <path
+              d="M 618 56 A 54 54 0 1 0 652 154 A 43 43 0 1 1 618 56 Z"
+              fill="#F3E3B3"
+              fillOpacity="0.95"
+            />
+            <path
+              d="M -40 300 Q 140 238 330 285 T 700 270 T 900 290 L 900 360 L -40 360 Z"
+              fill="#0A1424"
+            />
+            <path
+              d="M -40 332 Q 200 288 420 322 T 900 316 L 900 360 L -40 360 Z"
+              fill="#050B16"
+            />
+          </g>
+        )}
+
+        {kind === "desert" && (
+          <g transform={`translate(${drift * 10}, ${floatY * 0.3})`}>
+            {starNodes}
+            <circle cx="150" cy="86" r="30" fill="#F3E3B3" fillOpacity="0.9" />
+            <path
+              d="M -40 268 Q 160 192 360 250 T 760 236 T 900 262 L 900 360 L -40 360 Z"
+              fill="#1B2A44"
+            />
+            <path
+              d="M -40 268 Q 160 192 360 250 T 760 236 T 900 262"
+              fill="none"
+              stroke="#E0A938"
+              strokeOpacity="0.5"
+              strokeWidth="2.5"
+            />
+            <path
+              d="M -40 322 Q 220 256 470 306 T 900 292 L 900 360 L -40 360 Z"
+              fill="#101C32"
+            />
+            <path
+              d="M -40 322 Q 220 256 470 306 T 900 292"
+              fill="none"
+              stroke="#E0A938"
+              strokeOpacity="0.35"
+              strokeWidth="2"
+            />
+          </g>
+        )}
+
+        {kind === "cave" && (
+          <g transform={`translate(${drift * 8}, ${floatY * 0.3})`}>
+            {starNodes}
+            <path
+              d="M -40 360 L 120 240 L 230 270 L 390 100 L 540 210 L 640 168 L 880 360 Z"
+              fill="#14243D"
+              stroke="#E0A938"
+              strokeOpacity="0.3"
+              strokeWidth="2.5"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M 336 360 L 336 302 Q 336 246 398 246 Q 460 246 460 302 L 460 360 Z"
+              fill="#03060C"
+            />
+            <circle
+              cx="398"
+              cy="326"
+              r={30 + Math.sin(frame * 0.12) * 4}
+              fill="#E0A938"
+              fillOpacity="0.2"
+            />
+            <circle cx="398" cy="332" r="13" fill="#F3CE76" fillOpacity="0.55" />
+            <path
+              d="M 60 352 Q 210 322 330 346"
+              fill="none"
+              stroke="#E0A938"
+              strokeOpacity="0.45"
+              strokeWidth="3"
+              strokeDasharray="10 10"
+            />
+          </g>
+        )}
+
+        {kind === "sea" && (
+          <g transform={`translate(${drift * 6}, ${floatY * 0.2})`}>
+            {starNodes}
+            <circle cx="410" cy="112" r="44" fill="#F3E3B3" fillOpacity="0.85" />
+            <rect x="-40" y="196" width="900" height="170" fill="#0C1B33" />
+            <path d="M 380 196 L 440 196 L 470 360 L 350 360 Z" fill="#F3E3B3" fillOpacity="0.07" />
+            {[0, 1, 2].map((i) => (
+              <g
+                key={`w${i}`}
+                transform={`translate(${(frame * (1.1 + i * 0.35) + i * 53) % 200}, 0)`}
+              >
+                <path
+                  d={wavePath(222 + i * 42, 15 + i * 3)}
+                  fill="none"
+                  stroke="#E0A938"
+                  strokeOpacity={0.22 + i * 0.1}
+                  strokeWidth="2.5"
+                />
+              </g>
+            ))}
+          </g>
+        )}
+
+        {kind === "ship" && (
+          <g transform={`translate(${drift * 6}, ${floatY * 0.2})`}>
+            {starNodes}
+            <circle cx="650" cy="88" r="34" fill="#F3E3B3" fillOpacity="0.9" />
+            <rect x="-40" y="214" width="900" height="150" fill="#0C1B33" />
+            <g
+              transform={`translate(410, ${200 + Math.sin(frame * 0.09) * 6}) rotate(${
+                Math.sin(frame * 0.06) * 2.5
+              })`}
+            >
+              <path
+                d="M -100 0 L 100 0 L 70 38 L -70 38 Z"
+                fill="#1E2D46"
+                stroke="#E0A938"
+                strokeOpacity="0.6"
+                strokeWidth="2.5"
+                strokeLinejoin="round"
+              />
+              <line x1="0" y1="0" x2="0" y2="-122" stroke="#E0A938" strokeOpacity="0.7" strokeWidth="4" />
+              <path d="M 6 -118 L 78 -22 L 6 -22 Z" fill="#E9D9B0" fillOpacity="0.88" />
+              <path d="M -6 -92 L -56 -26 L -6 -26 Z" fill="#E9D9B0" fillOpacity="0.7" />
+            </g>
+            {[0, 1].map((i) => (
+              <g
+                key={`sw${i}`}
+                transform={`translate(${(frame * (1.2 + i * 0.4) + i * 71) % 200}, 0)`}
+              >
+                <path
+                  d={`${wavePath(236 + i * 40, 14)} L 1000 400 L -400 400 Z`}
+                  fill="#0C1B33"
+                  fillOpacity="0.92"
+                  stroke="#E0A938"
+                  strokeOpacity={0.3 + i * 0.1}
+                  strokeWidth="2.5"
+                />
+              </g>
+            ))}
+          </g>
+        )}
+
+        {kind === "fire" && (
+          <g transform={`translate(${drift * 6}, ${floatY * 0.2})`}>
+            {starNodes}
+            <circle
+              cx="410"
+              cy="215"
+              r={150 + Math.sin(frame * 0.1) * 5}
+              fill="#8FB8E8"
+              fillOpacity="0.1"
+            />
+            <circle
+              cx="410"
+              cy="215"
+              r="150"
+              fill="none"
+              stroke="#BFD8F5"
+              strokeOpacity="0.28"
+              strokeWidth="2.5"
+            />
+            {[
+              [-130, 0.66, 0],
+              [130, 0.66, 1.3],
+              [0, 1, 2.1],
+            ].map(([dx, sc, ph], i) => (
+              <g
+                key={`f${i}`}
+                transform={`translate(${410 + dx}, 320) scale(${sc}, ${
+                  sc * (1 + Math.sin(frame * 0.22 + ph) * 0.06)
+                }) translate(-410, -320)`}
+              >
+                <path
+                  d="M 410 320 C 336 308 330 232 378 190 C 384 226 404 232 410 202 C 412 160 442 140 430 96 C 484 150 492 236 470 276 C 455 306 435 320 410 320 Z"
+                  fill="#E9A23B"
+                />
+                <path
+                  d="M 410 320 C 372 312 368 264 396 236 C 402 258 416 258 420 238 C 440 262 446 300 410 320 Z"
+                  fill="#F7D37A"
+                />
+              </g>
+            ))}
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+              <circle
+                key={`e${i}`}
+                cx={340 + ((i * 37) % 140) + Math.sin(frame * 0.1 + i) * 8}
+                cy={312 - ((frame * 1.6 + i * 37) % 230)}
+                r="2.6"
+                fill="#F7D37A"
+                fillOpacity="0.75"
+              />
+            ))}
+            <rect x="-40" y="318" width="900" height="60" fill="#08101D" />
+          </g>
+        )}
+
+        {kind === "well" && (
+          <g transform={`translate(${drift * 6}, ${floatY * 0.2})`}>
+            {starNodes}
+            <circle cx="650" cy="86" r="32" fill="#F3E3B3" fillOpacity="0.9" />
+            <path
+              d="M -40 292 Q 200 246 410 280 T 900 270 L 900 360 L -40 360 Z"
+              fill="#101C32"
+            />
+            <ellipse
+              cx="410"
+              cy="238"
+              rx="176"
+              ry="54"
+              fill="#142540"
+              stroke="#E0A938"
+              strokeOpacity="0.55"
+              strokeWidth="3"
+            />
+            <ellipse cx="410" cy="246" rx="144" ry="40" fill="#02050B" />
+            {Array.from({ length: 14 }, (_, i) => {
+              const a = (i / 14) * Math.PI * 2;
+              return (
+                <ellipse
+                  key={`st${i}`}
+                  cx={410 + Math.cos(a) * 176}
+                  cy={238 + Math.sin(a) * 54}
+                  rx="12"
+                  ry="8"
+                  fill="#22375A"
+                  stroke="#E0A938"
+                  strokeOpacity="0.3"
+                />
+              );
+            })}
+            <circle
+              cx="410"
+              cy="258"
+              r={10 + Math.sin(frame * 0.1) * 2}
+              fill="#E0A938"
+              fillOpacity="0.35"
+            />
+          </g>
+        )}
+
+        {kind === "palm" && (
+          <g transform={`translate(${drift * 8}, ${floatY * 0.3})`}>
+            {starNodes}
+            <circle cx="150" cy="86" r="30" fill="#F3E3B3" fillOpacity="0.9" />
+            <path
+              d="M -40 300 Q 200 250 420 292 T 900 280 L 900 360 L -40 360 Z"
+              fill="#101C32"
+            />
+            <path
+              d="M 392 330 C 402 268 410 214 440 148"
+              fill="none"
+              stroke="#2B3F5E"
+              strokeWidth="20"
+              strokeLinecap="round"
+            />
+            {[
+              [-150, 10],
+              [-110, -40],
+              [-40, -70],
+              [40, -70],
+              [110, -40],
+              [150, 10],
+            ].map(([dx, dy], i) => (
+              <path
+                key={`fr${i}`}
+                d={`M 440 148 Q ${440 + dx * 0.5} ${148 + dy - 30 + Math.sin(frame * 0.05) * 3} ${
+                  440 + dx + Math.sin(frame * 0.05 + i) * 5
+                } ${148 + dy + 50}`}
+                fill="none"
+                stroke="#1F5560"
+                strokeWidth="11"
+                strokeLinecap="round"
+              />
+            ))}
+            {[
+              [428, 170],
+              [444, 176],
+              [458, 168],
+              [436, 186],
+              [452, 192],
+            ].map(([cx, cy], i) => (
+              <circle key={`d${i}`} cx={cx} cy={cy} r="7" fill="#E0A938" />
+            ))}
           </g>
         )}
       </svg>
@@ -573,6 +899,8 @@ const SceneView: React.FC<{
           progress={progress}
           frame={frame}
           sceneIndex={sceneIndex}
+          art={(scene as { art?: string }).art}
+          badgeText={scene.badgeText}
         />
 
         <div
