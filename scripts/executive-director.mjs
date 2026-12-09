@@ -113,7 +113,7 @@ const STAGES = {
   },
   images: {
     id: "images",
-    name: "توليد رسومات 2D للمشاهد",
+    name: ".2.توليد رسومات 5D للمشاهد",
     agent: "المونتير (الرسوم)",
     cmd: "node",
     args: ["scripts/generate-scene-images.mjs"],
