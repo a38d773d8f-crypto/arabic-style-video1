@@ -1,6 +1,8 @@
-// كاتب محتوى "حكايا الإيمان" — يؤلف سيناريو حقيقياً بـ Gemini (الباقة المجانية).
+// كاتب لقطات "حكايا الإيمان" — يؤلف قصة مصوَّرة من 10 إلى 14 لقطة 2.5D بـ Gemini (الباقة المجانية).
+// لكل لقطة: تعليق صوتي قصير (≈2 إلى 3 ثوانٍ)، ووصف، وبيئة، وإضاءة، وحركة كاميرا، وزاوية.
 // ضمانات الدقة: حقائق معتمدة لكل موضوع + الآية تُعرض من قائمة مدقَّقة (لا يولّدها النموذج)
-// + مراجعة ثانية للسيناريو + مرشحات برمجية. وعند الشك يفشل الكاتب ولا ينشر معلومة غير موثوقة.
+// + مراجعة ثانية + مرشحات برمجية. ومحاولة تنويع إلزامية: لا لقطتان متتاليتان متشابهتان، ولا حلقة تشبه سابقتها.
+// وعند الشك يفشل الكاتب ولا ينشر معلومة غير موثوقة.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -14,19 +16,30 @@ fs.mkdirSync(analyticsDir, { recursive: true });
 
 const propsPath = path.join(srcDir, "episodeProps.ts");
 const metadataPath = path.join(outDir, "metadata.txt");
+const storyboardPath = path.join(outDir, "storyboard.md");
 const historyPath = path.join(analyticsDir, "episodes-history.json");
 const writerReportPath = path.join(outDir, "writer-report.json");
 
 const MAX_ATTEMPTS = 3;
-// ask: ما نطلبه من النموذج (ضيق). accept: ما نقبله فعلاً (واسع، لأن النموذج يخطئ في عدّ الكلمات بكلمة أو اثنتين).
-// المجموع هو الحد الصارم لأنه يحدد طول الصوت (نحو كلمتين في الثانية والفيديو 35 ثانية).
-const LIMITS = {
-  ask: { hook: [6, 11], tension: [14, 22], turning: [12, 19], relief: [10, 17], total: 62 },
-  accept: { hook: [5, 13], tension: [12, 26], turning: [10, 22], relief: [9, 20] },
-  total: 66,
-  totalMin: 40,
-};
 const BASE_TAGS = "#حكايا_الإيمان #قصص_الأنبياء #حسن_الظن_بالله #راحة_القلب #Shorts";
+
+// ───────────── مفردات اللقطات (يجب أن تطابق محرك Shots2p5D.tsx) ─────────────
+const ENVIRONMENTS = ["desert", "mountains", "cave", "sea", "ship", "fire", "well", "palm", "night-sky", "dawn"];
+const LIGHTINGS = ["moonlight", "starlight", "dawn", "golden-hour", "firelight", "cave-glow", "overcast", "dusk", "midday"];
+const MOVES = ["push-in", "pull-out", "pan-left", "pan-right", "tilt-up", "tilt-down", "crane-up", "orbit-left", "orbit-right"];
+const ANGLES = ["low", "eye", "high", "wide", "close"];
+const EXTRAS = ["birds", "clouds", "fog", "embers", "dust", "stars", "rays"];
+const RELIEF_LIGHTS = ["dawn", "golden-hour", "midday"];
+
+const ENV_AR = { desert: "صحراء", mountains: "جبال", cave: "غار", sea: "بحر", ship: "سفينة", fire: "نار", well: "جُبّ", palm: "نخيل", "night-sky": "سماء الليل", dawn: "فجر" };
+const LIGHT_AR = { moonlight: "ضوء القمر", starlight: "ضوء النجوم", dawn: "ضوء الفجر", "golden-hour": "الساعة الذهبية", firelight: "ضوء النار", "cave-glow": "وهج الغار", overcast: "غائم", dusk: "الغروب", midday: "ضوء النهار" };
+const MOVE_AR = { "push-in": "تقدّم نحو الهدف", "pull-out": "ابتعاد للخلف", "pan-left": "بانوراما لليسار", "pan-right": "بانوراما لليمين", "tilt-up": "ميلان للأعلى", "tilt-down": "ميلان للأسفل", "crane-up": "رفع الكاميرا", "orbit-left": "دوران لليسار", "orbit-right": "دوران لليمين" };
+const ANGLE_AR = { low: "منخفضة", eye: "بمستوى النظر", high: "عالية", wide: "واسعة", close: "قريبة" };
+
+// كل لقطة نحو كلمتين في الثانية: 5 إلى 6 كلمات ≈ 2 إلى 3 ثوانٍ. والمجموع الأقصى يحدد طول الصوت (الفيديو 35 ثانية).
+const SHOT_LIMITS = { count: [10, 14], ask: [5, 6], accept: [4, 8], totalMax: 66, totalMin: 40, askTotal: 62 };
+// حدود التشابه المسموحة مع آخر الحلقات
+const SIMILARITY = { pos: 0.25, set: 0.5 };
 
 // ───────────── المواضيع المعتمدة: حقائق مشهورة + آية مدقَّقة تُعرض على الشاشة فقط ─────────────
 const TOPICS = [
@@ -211,28 +224,26 @@ const TOPICS = [
   },
 ];
 
-// خطة الرسوم لكل قصة: رسم لكل مشهد من الأربعة (ضيق، شدة، لجوء، فرج) وشارة قصيرة فوقه.
-// لا وجوه ولا أشخاص: رموز طبيعية فقط (لا يُصوَّر الأنبياء ولا الصحابة).
-const VISUAL_PLAN = {
-  yunus: { art: ["night", "whale", "prayer", "dawn"], badges: ["لحظة ضيق", "ثلاث ظلمات", "نداء الدعاء", "نور الفرج"] },
-  ayyub: { art: ["night", "night", "prayer", "dawn"], badges: ["لحظة ضيق", "بلاء وصبر", "نداء الدعاء", "كشف الضر"] },
-  musa_sea: { art: ["desert", "sea", "prayer", "dawn"], badges: ["طريق الخروج", "البحر أمامهم", "اليقين", "النجاة"] },
-  ibrahim_fire: { art: ["night", "fire", "prayer", "dawn"], badges: ["قوم وأصنام", "النار", "التوكل", "برداً وسلاماً"] },
-  yusuf: { art: ["desert", "well", "night", "dawn"], badges: ["غيرة الإخوة", "الجب", "الصبر", "التمكين"] },
-  yaqub: { art: ["night", "night", "prayer", "dawn"], badges: ["حزن وفقد", "الصبر الجميل", "الشكوى لله", "اللقاء"] },
-  musa_madyan: { art: ["desert", "well", "prayer", "dawn"], badges: ["خروج خائف", "ماء مدين", "دعاء الحاجة", "الفرج"] },
-  maryam: { art: ["night", "palm", "prayer", "dawn"], badges: ["المخاض والوحدة", "النخلة", "التوكل", "الطمأنينة"] },
-  zakariyya: { art: ["night", "night", "prayer", "dawn"], badges: ["الشيب والكبر", "نداء خفي", "دعاء خفي", "البشارة"] },
-  nuh: { art: ["sea", "ship", "prayer", "dawn"], badges: ["دعوة طويلة", "السفينة", "الثبات", "النجاة"] },
-  khidr: { art: ["sea", "ship", "night", "dawn"], badges: ["رحلة العلم", "السفينة والغلام", "الصبر", "حكمة خفية"] },
-  hijra: { art: ["desert", "cave", "night", "dawn"], badges: ["الهجرة", "غار ثور", "لا تحزن", "السكينة"] },
-  kahf: { art: ["desert", "cave", "prayer", "dawn"], badges: ["فتية الإيمان", "الكهف", "دعاء الرحمة", "الثبات"] },
-  umm_musa: { art: ["night", "sea", "prayer", "dawn"], badges: ["خوف الأم", "اليم", "ربط على القلب", "رده إليها"] },
-  adam: { art: ["night", "night", "prayer", "dawn"], badges: ["الجنة والنهي", "الوسوسة", "التوبة", "القبول"] },
+// بيئات مقترحة لكل قصة (تناسب مكان أحداثها). الكاتب يختار منها فقط.
+const SETTINGS = {
+  yunus: ["sea", "ship", "night-sky", "dawn", "desert"],
+  ayyub: ["desert", "night-sky", "palm", "dawn", "mountains"],
+  musa_sea: ["desert", "sea", "mountains", "night-sky", "dawn"],
+  ibrahim_fire: ["desert", "fire", "night-sky", "mountains", "dawn"],
+  yusuf: ["desert", "well", "palm", "night-sky", "dawn", "mountains"],
+  yaqub: ["desert", "night-sky", "mountains", "palm", "dawn"],
+  musa_madyan: ["desert", "mountains", "well", "palm", "night-sky", "dawn"],
+  maryam: ["desert", "palm", "night-sky", "dawn"],
+  zakariyya: ["night-sky", "palm", "desert", "dawn"],
+  nuh: ["sea", "ship", "mountains", "night-sky", "dawn"],
+  khidr: ["sea", "ship", "mountains", "desert", "night-sky", "dawn"],
+  hijra: ["desert", "mountains", "cave", "night-sky", "dawn"],
+  kahf: ["mountains", "cave", "desert", "night-sky", "dawn"],
+  umm_musa: ["sea", "night-sky", "palm", "desert", "dawn"],
+  adam: ["palm", "night-sky", "mountains", "dawn", "desert"],
 };
-const GENERIC_PLAN = { art: ["night", "night", "prayer", "dawn"], badges: ["لحظة ضيق", "اشتداد الكرب", "نداء الدعاء", "نور الفرج"] };
 
-// أسماء الأنبياء وما يلحقها عند أول ذكر
+
 const HONORIFICS = [
   ["يونس", "عليه السلام"], ["أيوب", "عليه السلام"], ["موسى", "عليه السلام"], ["الخضر", "عليه السلام"],
   ["إبراهيم", "عليه السلام"], ["يوسف", "عليه السلام"], ["يعقوب", "عليه السلام"], ["زكريا", "عليه السلام"],
@@ -257,12 +268,11 @@ function safeReadJson(filePath, fallback) {
 }
 
 // يضيف "عليه السلام" عند أول ذكر لاسم نبي إن لم يكتبه النموذج (ويتجاوز "أم موسى")
-export function applyHonorifics(parts) {
+export function applyHonorificsLines(lines) {
   const seen = new Set();
   const names = new Map(HONORIFICS);
-  const out = {};
-  for (const key of ["hook", "tension", "turning", "relief"]) {
-    const tokens = String(parts[key] || "").split(/(\s+)/);
+  return lines.map((line) => {
+    const tokens = String(line || "").split(/(\s+)/);
     for (let i = 0; i < tokens.length; i++) {
       const bare = stripTashkeel(trimPunct(tokens[i]));
       if (!names.has(bare) || seen.has(bare)) continue;
@@ -274,9 +284,14 @@ export function applyHonorifics(parts) {
       const m = tokens[i].match(/^(.*?[\u0621-\u064A\u064B-\u065F]+)([^\u0621-\u064A\u064B-\u065F]*)$/);
       tokens[i] = m ? `${m[1]} ${names.get(bare)}${m[2]}` : `${tokens[i]} ${names.get(bare)}`;
     }
-    out[key] = tokens.join("");
-  }
-  return out;
+    return tokens.join("");
+  });
+}
+
+export function applyHonorifics(parts) {
+  const keys = ["hook", "tension", "turning", "relief"];
+  const out = applyHonorificsLines(keys.map((k) => parts[k] || ""));
+  return Object.fromEntries(keys.map((k, i) => [k, out[i]]));
 }
 
 // ───────────── اختيار الموضوع ─────────────
@@ -369,98 +384,179 @@ function parseJson(text) {
   return JSON.parse(clean.slice(start, end + 1));
 }
 
-function writerPrompt(topic, previousErrors) {
+// ───────────── البصمة والتشابه ─────────────
+export const shotKey = (s) => `${s.environment}|${s.lighting}|${s.camera.move}|${s.camera.angle}`;
+
+export function similarity(a, b) {
+  const n = Math.min(a.length, b.length) || 1;
+  let same = 0;
+  for (let i = 0; i < n; i++) if (a[i] === b[i]) same++;
+  const A = new Set(a);
+  const B = new Set(b);
+  const inter = [...A].filter((x) => B.has(x)).length;
+  const uni = new Set([...A, ...B]).size || 1;
+  return { pos: same / n, set: inter / uni };
+}
+
+function hash32(str) {
+  let h = 2166136261;
+  for (const c of String(str)) {
+    h ^= c.codePointAt(0);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+// ───────────── الطلبات ─────────────
+const sanitizeLine = (t) => String(t || "").replace(/["“”]/g, "").replace(/\s+/g, " ").trim();
+
+function directorPrompt(topic, previousErrors, recentSequences) {
   const hasFacts = topic.facts.length > 0;
   const factsBlock = hasFacts
     ? topic.facts.map((f) => `- ${f}`).join("\n")
     : "- (لا توجد حقائق معتمدة مرفقة لهذا الموضوع: اكتب فقط ما هو مشهور ومتفق عليه، وإن لم تكن متأكداً من تفصيل فاتركه واكتب بصيغة عامة.)";
+  const settings = SETTINGS[topic.id] || ENVIRONMENTS;
+  const recent = (recentSequences || []).slice(0, 2).map((seq, i) => `  الحلقة السابقة ${i + 1}: ${seq.map((k) => k.split("|").slice(0, 3).join("/")).join(" ← ")}`);
   return [
-    'أنت كاتب سيناريو لقناة "حكايا الإيمان": فيديوهات قصيرة عمودية (نحو 30 ثانية) بنبرة هادئة دافئة تناسب الأسرة.',
+    'أنت مخرج ومؤلف قصة مصوَّرة لقناة "حكايا الإيمان": فيديو عمودي قصير (نحو 30 ثانية) بنبرة هادئة دافئة تناسب الأسرة، يُرسم بمشاهد 2.5D (طبقات بعمق وحركة كاميرا وإضاءة).',
     `الموضوع: ${topic.title}`,
     "الحقائق المسموح بالاعتماد عليها فقط (لا تضف غيرها):",
     factsBlock,
     topic.lesson ? `العبرة: ${topic.lesson}` : "",
     "",
-    "تعليمات صارمة:",
-    "1. فصحى بسيطة بلا تشكيل، جمل قصيرة تُقرأ بصوت طبيعي.",
-    "2. لا تقتبس آيات ولا أحاديث ولا تنقل نصاً عن أحد (تُعرض الآية على الشاشة بشكل منفصل). لا تنسب لأي نبي قولاً أو فعلاً غير الوارد في الحقائق.",
-    "3. اذكر الأنبياء بوقار واتبع اسم النبي بـ (عليه السلام) عند أول ذكر، وبـ (صلى الله عليه وسلم) لنبينا محمد، و(رضي الله عنه) للصحابي. لا تصف شكل أي نبي أو صحابي.",
-    "4. لا مبالغات ولا أرقام ولا تفاصيل غير مؤكدة ولا حكم على أشخاص.",
-    `5. عدد الكلمات (عدّها بدقة، وكلمات الترضّي والصلاة على النبي تُحسب): المشهد 1 (سؤال يشدّ الانتباه) من ${LIMITS.ask.hook[0]} إلى ${LIMITS.ask.hook[1]}، المشهد 2 (الشدة) من ${LIMITS.ask.tension[0]} إلى ${LIMITS.ask.tension[1]}، المشهد 3 (اللجوء والتحول) من ${LIMITS.ask.turning[0]} إلى ${LIMITS.ask.turning[1]}، المشهد 4 (الفرج والعبرة) من ${LIMITS.ask.relief[0]} إلى ${LIMITS.ask.relief[1]}. المجموع لا يتجاوز ${LIMITS.ask.total} كلمة.`,
-    "6. لا تكتب جملة (اكتب الحمد لله) فالقالب يضيفها.",
-    "7. كل كلمة في highlights يجب أن تكون نصاً حرفياً موجوداً داخل نص مشهدها.",
+    `المطلوب: قائمة لقطات عددها 12 (ويُقبل من ${SHOT_LIMITS.count[0]} إلى ${SHOT_LIMITS.count[1]}). كل لقطة تدوم من 2 إلى 3 ثوانٍ، وتحمل تعليقاً صوتياً قصيراً.`,
     "",
-    'أخرج JSON فقط بهذا الشكل: {"title":"عنوان حتى 55 حرفاً","hook":"","tension":"","turning":"","relief":"","headlines":{"tension":"حتى 28 حرفاً","turning":"حتى 28 حرفاً","relief":"حتى 28 حرفاً"},"highlights":{"hook":["",""],"tension":["","",""],"turning":["","",""],"relief":["","",""]},"description":"جملتان تصفان الحلقة"}',
+    "قواعد التعليق الصوتي (text):",
+    "1. فصحى بسيطة بلا تشكيل، جملة قصيرة لكل لقطة، وتتصل اللقطات فتحكي القصة بتسلسل: سؤال يشد الانتباه، ثم الشدة، ثم اللجوء إلى الله، ثم الفرج والعبرة.",
+    `2. عدد كلمات كل لقطة من ${SHOT_LIMITS.ask[0]} إلى ${SHOT_LIMITS.ask[1]} (عدّها بدقة، وكلمات الترضّي والصلاة على النبي تُحسب). مجموع الكلمات في كل اللقطات لا يتجاوز ${SHOT_LIMITS.askTotal}.`,
+    "3. لا تقتبس آيات ولا أحاديث ولا تنقل نصاً عن أحد (تُعرض الآية على الشاشة بشكل منفصل). لا تنسب لأي نبي قولاً أو فعلاً غير الوارد في الحقائق.",
+    "4. اذكر الأنبياء بوقار واتبع اسم النبي بـ (عليه السلام) عند أول ذكر، وبـ (صلى الله عليه وسلم) لنبينا محمد، و(رضي الله عنه) للصحابي.",
+    "5. لا مبالغات ولا أرقام ولا تفاصيل غير مؤكدة. لا تكتب جملة (اكتب الحمد لله) فالقالب يضيفها.",
+    "",
+    "قواعد التصوير (لكل لقطة):",
+    `- environment من: ${settings.join("، ")} (اختر منها فقط).`,
+    `- lighting من: ${LIGHTINGS.join("، ")}.`,
+    `- camera.move من: ${MOVES.join("، ")}. و camera.angle من: ${ANGLES.join("، ")}.`,
+    `- extras (اختياري، حتى 2) من: ${EXTRAS.join("، ")}.`,
+    "- description: وصف بصري عربي للقطة (جملة أو جملتان) يذكر ما يظهر في الأفق والمقدمة وحركة الكاميرا وزاويتها والإضاءة. ممنوع تصوير أي شخص أو وجه أو ظل إنسان؛ رموز الطبيعة والأماكن فقط (غار، جبل، بحر، سفينة، نار، نخلة، نجوم...).",
+    "- لكل لقطة 2 إلى 3 كلمات في highlights، كل كلمة نص حرفي موجود في تعليق اللقطة.",
+    "",
+    "قواعد التنويع (إلزامية، وسأرفض القائمة إن خالفتها):",
+    "- لا تتكرر حركة الكاميرا في لقطتين متتاليتين، ولا الزاوية، ويجب أن تتغير البيئة أو الإضاءة بينهما.",
+    "- استخدم 5 حركات مختلفة على الأقل و3 زوايا مختلفة على الأقل، وبيئات متنوعة من القائمة.",
+    `- تدرّج الإضاءة مع القصة: بداية ليلية أو غروب أو غائمة، وفي اللجوء إلى الله سماء الليل أو النجوم، وإضاءة اللقطة الأخيرة من: ${RELIEF_LIGHTS.join("، ")}.`,
+    recent.length ? `- تجنب تكرار ترتيب الحلقتين السابقتين (بيئة/إضاءة/حركة لكل لقطة):\n${recent.join("\n")}` : "",
+    "",
+    'أخرج JSON فقط: {"title":"عنوان حتى 55 حرفاً","description":"جملتان تصفان الحلقة","shots":[{"text":"","description":"","environment":"","lighting":"","camera":{"move":"","angle":""},"extras":[],"highlights":["",""]}]}',
     previousErrors?.length ? `\nأخطاء محاولتك السابقة، صححها كلها:\n${previousErrors.map((e) => `- ${e}`).join("\n")}` : "",
   ].filter((l) => l !== "").join("\n");
 }
 
-function reviewerPrompt(topic, s) {
+function reviewerPrompt(topic, title, shots) {
   const facts = topic.facts.length ? topic.facts.map((f) => `- ${f}`).join("\n") : "- (لا حقائق معتمدة مرفقة؛ احكم بحسب المعروف المتفق عليه فقط)";
   return [
-    "أنت مراجع شرعي دقيق لسيناريو فيديو قصير. قارن السيناريو بالحقائق المعتمدة فقط.",
+    "أنت مراجع شرعي دقيق لقصة مصوَّرة قصيرة. قارنها بالحقائق المعتمدة فقط.",
     `الموضوع: ${topic.title}`,
     "الحقائق المعتمدة:",
     facts,
     "",
-    "السيناريو:",
-    `1) ${s.hook}`,
-    `2) ${s.tension}`,
-    `3) ${s.turning}`,
-    `4) ${s.relief}`,
+    "اللقطات (التعليق الصوتي ثم وصف المشهد):",
+    ...shots.map((s, i) => `${i + 1}) ${s.text}\n   المشهد: ${s.description}`),
     "",
-    "تحقق من: (أ) كل معلومة مدعومة بالحقائق المعتمدة. (ب) لا نسبة قول أو فعل لنبي غير وارد. (ج) لا آيات ولا أحاديث منقولة نصاً. (د) لا تفاصيل أو أرقام مختلقة. (هـ) أدب العبارة مع الأنبياء والصحابة.",
+    "تحقق من: (أ) كل معلومة في التعليق مدعومة بالحقائق المعتمدة. (ب) لا نسبة قول أو فعل لنبي غير وارد. (ج) لا آيات ولا أحاديث منقولة نصاً. (د) لا تفاصيل أو أرقام مختلقة. (هـ) أدب العبارة مع الأنبياء والصحابة. (و) لا يصوّر أي وصف مشهد شخصاً أو وجهاً أو نبياً أو صحابياً.",
     'أخرج JSON فقط: {"ok": true أو false, "issues": ["..."]}. إن شككت في أي نقطة فاجعل ok=false.',
   ].join("\n");
 }
 
 // ───────────── التحقق البرمجي ─────────────
 const FORBIDDEN = /[﴿﴾«»]|رواه|قال رسول الله|قال النبي|اكتب الحمد لله/;
+const PEOPLE = /(وجه|وجوه|ملامح|يظهر (النبي|الرجل|رجل|شخص|امرأة|الصحابي)|صورة (النبي|الصحابي)|يجسّد|تمثيل (النبي|الصحابي))/;
+const STOP = new Set(["عليه", "عليها", "السلام", "التي", "الذي", "حتى", "كانت", "فيها", "رغم", "ثم"]);
 
-export function validateScript(raw, topic) {
+export function validateShots(raw, topic, recentSequences = []) {
   const errors = [];
-  const s = {};
-  for (const k of ["title", "hook", "tension", "turning", "relief", "description"]) {
-    if (typeof raw?.[k] !== "string" || !raw[k].trim()) errors.push(`الحقل ${k} مفقود أو فارغ`);
-    s[k] = String(raw?.[k] || "").trim();
-  }
-  s.headlines = {};
-  for (const k of ["tension", "turning", "relief"]) {
-    const v = String(raw?.headlines?.[k] || "").trim();
-    if (!v) errors.push(`العنوان الفرعي ${k} مفقود`);
-    s.headlines[k] = v.slice(0, 34);
-  }
-  if (errors.length) return { errors, script: s };
+  const title = String(raw?.title || "").trim();
+  const description = String(raw?.description || "").trim();
+  if (!title) errors.push("العنوان مفقود");
+  if (!description) errors.push("وصف الحلقة مفقود");
+  if (title.length > 70) errors.push("العنوان أطول من 70 حرفاً");
+  if (description.length > 400) errors.push("وصف الحلقة أطول من 400 حرف");
+  if (FORBIDDEN.test(title) || FORBIDDEN.test(description)) errors.push("العنوان أو الوصف يحتوي اقتباساً أو عبارة ممنوعة");
 
-  Object.assign(s, applyHonorifics(s));
+  const list = Array.isArray(raw?.shots) ? raw.shots : [];
+  const n = list.length;
+  if (n < SHOT_LIMITS.count[0] || n > SHOT_LIMITS.count[1]) {
+    errors.push(`عدد اللقطات ${n} والمسموح ${SHOT_LIMITS.count[0]} إلى ${SHOT_LIMITS.count[1]}`);
+  }
+  const settings = SETTINGS[topic.id] || ENVIRONMENTS;
+  const texts = applyHonorificsLines(list.map((s) => sanitizeLine(s?.text)));
+  const shots = [];
   let total = 0;
-  for (const k of ["hook", "tension", "turning", "relief"]) {
-    const n = wordCount(s[k]);
-    total += n;
-    const [lo, hi] = LIMITS.accept[k];
-    if (n < lo || n > hi) errors.push(`عدد كلمات ${k} هو ${n} والمسموح ${lo} إلى ${hi}`);
-    if (FORBIDDEN.test(s[k])) errors.push(`المشهد ${k} يحتوي اقتباساً أو عبارة ممنوعة`);
-    if (/[a-zA-Z]{3,}/.test(s[k])) errors.push(`المشهد ${k} يحتوي كلمات غير عربية`);
-  }
-  if (total > LIMITS.total) errors.push(`المجموع ${total} كلمة ويتجاوز ${LIMITS.total}`);
-  if (total < LIMITS.totalMin) errors.push(`المجموع ${total} كلمة وأقل من ${LIMITS.totalMin}`);
-  if (s.title.length > 70) errors.push("العنوان أطول من 70 حرفاً");
-  if (s.description.length > 400) errors.push("الوصف أطول من 400 حرف");
-  if (FORBIDDEN.test(s.title) || FORBIDDEN.test(s.description)) errors.push("العنوان أو الوصف يحتوي اقتباساً أو عبارة ممنوعة");
+  list.forEach((r, i) => {
+    const tag = `لقطة ${i + 1}`;
+    const text = texts[i];
+    const desc = String(r?.description || "").trim();
+    const env = String(r?.environment || "");
+    const light = String(r?.lighting || "");
+    const move = String(r?.camera?.move || "");
+    const angle = String(r?.camera?.angle || "");
+    if (!text) errors.push(`${tag}: التعليق مفقود`);
+    if (!desc) errors.push(`${tag}: الوصف مفقود`);
+    if (!ENVIRONMENTS.includes(env)) errors.push(`${tag}: بيئة غير معروفة "${env}"`);
+    else if (!settings.includes(env)) errors.push(`${tag}: البيئة "${env}" ليست من بيئات هذه القصة (${settings.join("، ")})`);
+    if (!LIGHTINGS.includes(light)) errors.push(`${tag}: إضاءة غير معروفة "${light}"`);
+    if (!MOVES.includes(move)) errors.push(`${tag}: حركة كاميرا غير معروفة "${move}"`);
+    if (!ANGLES.includes(angle)) errors.push(`${tag}: زاوية غير معروفة "${angle}"`);
+    const w = wordCount(text);
+    total += w;
+    if (w < SHOT_LIMITS.accept[0] || w > SHOT_LIMITS.accept[1]) errors.push(`${tag}: عدد الكلمات ${w} والمسموح ${SHOT_LIMITS.accept[0]} إلى ${SHOT_LIMITS.accept[1]}`);
+    if (FORBIDDEN.test(text) || FORBIDDEN.test(desc)) errors.push(`${tag}: اقتباس أو عبارة ممنوعة`);
+    if (/[a-zA-Z]{3,}/.test(text)) errors.push(`${tag}: كلمات غير عربية في التعليق`);
+    if (PEOPLE.test(desc)) errors.push(`${tag}: الوصف يصوّر شخصاً أو وجهاً (ممنوع؛ رموز الطبيعة فقط)`);
+    const plain = stripTashkeel(text);
+    let hl = (Array.isArray(r?.highlights) ? r.highlights : []).map((x) => stripTashkeel(String(x).trim())).filter((x) => x && plain.includes(x)).slice(0, 3);
+    if (!hl.length) hl = wordList(text).map(trimPunct).filter((x) => x.length >= 4 && !STOP.has(x)).slice(0, 2);
+    shots.push({
+      text,
+      description: desc,
+      environment: env,
+      lighting: light,
+      camera: { move, angle },
+      extras: (Array.isArray(r?.extras) ? r.extras : []).filter((x) => EXTRAS.includes(x)).slice(0, 2),
+      highlightWords: hl,
+    });
+  });
+  if (total > SHOT_LIMITS.totalMax) errors.push(`مجموع الكلمات ${total} ويتجاوز ${SHOT_LIMITS.totalMax} (طول الصوت)`);
+  if (n && total < SHOT_LIMITS.totalMin) errors.push(`مجموع الكلمات ${total} وأقل من ${SHOT_LIMITS.totalMin}`);
 
-  s.highlights = {};
-  for (const k of ["hook", "tension", "turning", "relief"]) {
-    const plain = stripTashkeel(s[k]);
-    const given = Array.isArray(raw?.highlights?.[k]) ? raw.highlights[k] : [];
-    let list = given.map((w) => stripTashkeel(String(w).trim())).filter((w) => w && plain.includes(w)).slice(0, 3);
-    if (!list.length) {
-      const stop = new Set(["عليه", "عليها", "السلام", "التي", "الذي", "حتى", "كانت", "فيها", "رغم", "ثم"]);
-      list = wordList(s[k]).map(trimPunct).filter((w) => w.length >= 4 && !stop.has(w)).slice(0, 2);
-    }
-    s.highlights[k] = list;
+  // قواعد التنويع بين اللقطات المتتالية
+  for (let i = 1; i < shots.length; i++) {
+    const a = shots[i - 1];
+    const b = shots[i];
+    if (a.camera.move === b.camera.move) errors.push(`لقطة ${i} و${i + 1}: حركة الكاميرا نفسها (${b.camera.move})`);
+    if (a.camera.angle === b.camera.angle) errors.push(`لقطة ${i} و${i + 1}: الزاوية نفسها (${b.camera.angle})`);
+    if (a.environment === b.environment && a.lighting === b.lighting) errors.push(`لقطة ${i} و${i + 1}: البيئة والإضاءة نفسهما`);
   }
-  s.totalWords = total;
-  return { errors, script: s };
+  if (shots.length >= SHOT_LIMITS.count[0]) {
+    if (new Set(shots.map((s) => s.camera.move)).size < 5) errors.push("يجب استخدام 5 حركات كاميرا مختلفة على الأقل");
+    if (new Set(shots.map((s) => s.camera.angle)).size < 3) errors.push("يجب استخدام 3 زوايا مختلفة على الأقل");
+    const need = Math.min(4, settings.length);
+    if (new Set(shots.map((s) => s.environment)).size < need) errors.push(`يجب استخدام ${need} بيئات مختلفة على الأقل`);
+    if (!RELIEF_LIGHTS.includes(shots[shots.length - 1].lighting)) errors.push(`إضاءة اللقطة الأخيرة يجب أن تكون من: ${RELIEF_LIGHTS.join("، ")}`);
+  }
+
+  // ألا تشبه الحلقة آخر الحلقات
+  const sig = shots.map(shotKey);
+  let worst = { pos: 0, set: 0 };
+  recentSequences.forEach((prev, k) => {
+    const sim = similarity(sig, prev);
+    if (sim.pos > worst.pos) worst.pos = sim.pos;
+    if (sim.set > worst.set) worst.set = sim.set;
+    if (sim.pos > SIMILARITY.pos || sim.set > SIMILARITY.set) {
+      errors.push(`الحلقة تشبه الحلقة السابقة رقم ${k + 1} (تطابق مواضع ${Math.round(sim.pos * 100)}%، تشابه مجموعة ${Math.round(sim.set * 100)}%): غيّر البيئات والإضاءات والحركات`);
+    }
+  });
+  return { errors, title, description, shots, total, similarity: worst };
 }
 
 // ───────────── التشكيل: يحسّن نطق الصوت. الشاشة تُجرّد التشكيل تلقائياً ─────────────
@@ -474,36 +570,36 @@ export function diacriticsLookReal(text) {
   return letters > 0 && marks / letters >= 0.6;
 }
 
-function diacritizePrompt(parts, previousErrors) {
+function diacritizePrompt(obj, previousErrors) {
   return [
     "شكّل النصوص العربية التالية تشكيلاً كاملاً ودقيقاً كما تُقرأ بالفصحى السليمة (الشدة والتنوين وحركة آخر الكلمة وحروف المد).",
     "ممنوع منعاً باتاً تغيير أي حرف أو كلمة أو ترتيب أو علامة ترقيم، ولا تضف ولا تحذف شيئاً: التغيير الوحيد المسموح هو إضافة الحركات.",
     "اكتب لفظ الجلالة وأسماء الأنبياء والأعلام بتشكيلها الصحيح.",
-    'أخرج JSON فقط بنفس المفاتيح: {"hook":"","tension":"","turning":"","relief":""}',
+    "أخرج JSON فقط بنفس المفاتيح تماماً.",
     previousErrors?.length ? `أخطاء المحاولة السابقة، صححها:\n${previousErrors.map((e) => `- ${e}`).join("\n")}` : "",
-    JSON.stringify(parts),
+    JSON.stringify(obj),
   ].filter(Boolean).join("\n");
 }
 
-// يُرجع النص المشكَّل لكل مشهد، أو null إن تعذر (فيُستخدم النص بلا تشكيل مع تنبيه)
-export async function diacritizeScript(plain, ask = gemini) {
-  const keys = ["hook", "tension", "turning", "relief"];
-  const parts = Object.fromEntries(keys.map((k) => [k, plain[k]]));
+// يُرجع مصفوفة النصوص المشكَّلة، أو null إن تعذر (فيُستخدم النص بلا تشكيل مع تنبيه)
+export async function diacritizeLines(lines, ask = gemini) {
+  const keys = lines.map((_, i) => `l${i + 1}`);
+  const obj = Object.fromEntries(keys.map((k, i) => [k, lines[i]]));
   let errors = [];
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const res = parseJson((await ask(diacritizePrompt(parts, errors), { temperature: 0 })).text);
-      const out = {};
+      const res = parseJson((await ask(diacritizePrompt(obj, errors), { temperature: 0 })).text);
+      const out = [];
       const bad = [];
-      for (const k of keys) {
+      keys.forEach((k, i) => {
         const v = String(res?.[k] || "").trim();
-        if (norm(v) !== norm(plain[k])) bad.push(`المشهد ${k}: تغيّرت الحروف أو الكلمات (يجب إضافة الحركات فقط)`);
-        else if (!diacriticsLookReal(v)) bad.push(`المشهد ${k}: التشكيل ناقص (يجب تشكيل كل كلمة)`);
-        out[k] = v;
-      }
+        if (norm(v) !== norm(lines[i])) bad.push(`${k}: تغيّرت الحروف أو الكلمات (يجب إضافة الحركات فقط)`);
+        else if (!diacriticsLookReal(v)) bad.push(`${k}: التشكيل ناقص (يجب تشكيل كل كلمة)`);
+        out.push(v);
+      });
       if (!bad.length) return out;
-      errors = bad;
-      console.warn(`⚠️ تشكيل، محاولة ${attempt}: ${bad.join(" | ")}`);
+      errors = bad.slice(0, 6);
+      console.warn(`⚠️ تشكيل، محاولة ${attempt}: ${bad.slice(0, 3).join(" | ")}`);
     } catch (e) {
       errors = [e.message];
       console.warn(`⚠️ تشكيل، محاولة ${attempt}: ${e.message}`);
@@ -512,29 +608,49 @@ export async function diacritizeScript(plain, ask = gemini) {
   return null;
 }
 
-// نص عام آمن (لا قصة) يُستخدم فقط إن فعّلت ALLOW_TEMPLATE_FALLBACK=1
-function genericScript(topicTitle) {
-  return {
-    title: topicTitle.slice(0, 55),
-    hook: "هل ضاقت بك الدنيا يوما وظننت أنه لا مخرج؟",
-    tension: `في ${topicTitle}، تشتد المواقف وتتزاحم الظنون، ويبدو الطريق مسدودا من كل جهة.`,
-    turning: "ولكن القلب المؤمن لا ييأس؛ يلجأ إلى الله بالدعاء والاستغفار وحسن الظن به سبحانه.",
-    relief: "فيأتي الفرج من حيث لا تحتسب. اللهم اجعل لنا من كل ضيق مخرجا.",
-    headlines: { tension: "اشتداد الموقف وضيق الأسباب", turning: "لجوء القلب إلى الله", relief: "يأتي الفرج بإذن الله" },
-    highlights: { hook: ["ضاقت", "مخرج"], tension: ["الظنون", "مسدودا"], turning: ["ييأس", "بالدعاء"], relief: ["الفرج", "مخرجا"] },
-    description: "تأمل قصير في معنى اللجوء إلى الله وقت الضيق وحسن الظن به.",
-    totalWords: 0,
-  };
+// قصة عامة آمنة (بلا أحداث) تُستخدم فقط إن فعّلت ALLOW_TEMPLATE_FALLBACK=1
+function genericShots() {
+  const S = (text, environment, lighting, move, angle, extras = []) => ({
+    text, description: `${ENV_AR[environment]} بـ${LIGHT_AR[lighting]}، ${MOVE_AR[move]}.`, environment, lighting, camera: { move, angle }, extras, highlightWords: [],
+  });
+  const shots = [
+    S("هل ضاقت بك الدنيا يوما؟", "desert", "dusk", "push-in", "wide"),
+    S("وظننت أنه لا مخرج", "mountains", "overcast", "pan-left", "low", ["fog"]),
+    S("تشتد المواقف وتتزاحم الظنون", "sea", "moonlight", "tilt-up", "eye"),
+    S("ويبدو الطريق مسدودا", "cave", "cave-glow", "orbit-right", "high", ["rays"]),
+    S("لكن القلب المؤمن لا ييأس", "night-sky", "starlight", "pull-out", "close"),
+    S("يلجأ إلى الله بالدعاء", "palm", "moonlight", "crane-up", "wide", ["stars"]),
+    S("ويحسن الظن بربه", "desert", "starlight", "pan-right", "low"),
+    S("فيأتي الفرج من حيث لا تحتسب", "mountains", "dawn", "push-in", "eye", ["clouds"]),
+    S("وينشرح الصدر بعد الضيق", "dawn", "golden-hour", "orbit-left", "wide", ["birds"]),
+    S("اللهم اجعل لنا من كل ضيق مخرجا", "dawn", "midday", "tilt-down", "high"),
+  ];
+  return { title: "ومن ضاقت به الدنيا", description: "تأمل قصير في معنى اللجوء إلى الله وقت الضيق وحسن الظن به.", shots };
 }
 
 // ───────────── بناء الملفات ─────────────
-export function buildFiles(topic, s) {
-  const displayTitle = topic.title.slice(0, 38);
-  const verse = topic.ayah ? `﴿${topic.ayah.text}﴾ — ${topic.ayah.ref}` : "بالدعاء وحسن الظن بالله";
-  const shortTitle = `${s.title.slice(0, 70)} 🤍 #حكايا_الإيمان`.slice(0, 100);
+export function buildFiles(topic, ep) {
   const j = JSON.stringify;
-  const v = s.voice || s; // نص الصوت (مشكَّل إن توفر)
-  const plan = VISUAL_PLAN[topic.id] || GENERIC_PLAN;
+  const verse = topic.ayah ? { ayah: topic.ayah.text, ref: topic.ayah.ref } : null;
+  const shortTitle = `${ep.title.slice(0, 70)} 🤍 #حكايا_الإيمان`.slice(0, 100);
+  const voice = ep.shots.map((s) => s.voice || s.text);
+
+  const shotsTs = ep.shots
+    .map(
+      (s, i) => `  {
+    id: ${j(s.id)},
+    text: ${j(voice[i])},
+    caption: ${j(stripTashkeel(s.text))},
+    description: ${j(s.description)},
+    environment: ${j(s.environment)},
+    lighting: ${j(s.lighting)},
+    camera: { move: ${j(s.camera.move)}, angle: ${j(s.camera.angle)} },
+    extras: ${j(s.extras)},
+    seed: ${s.seed},
+    highlightWords: ${j(s.highlightWords)},${s.showVerse ? "\n    showVerse: true," : ""}${s.showCta ? "\n    showCta: true," : ""}
+  },`
+    )
+    .join("\n");
 
   const tsContent = `export interface EpisodeCue {
   id: string;
@@ -566,6 +682,33 @@ export interface EpisodeScene {
   showSourceNote?: boolean;
 }
 
+export type Environment =
+  | "desert" | "mountains" | "cave" | "sea" | "ship"
+  | "fire" | "well" | "palm" | "night-sky" | "dawn";
+export type Lighting =
+  | "moonlight" | "starlight" | "dawn" | "golden-hour" | "firelight"
+  | "cave-glow" | "overcast" | "dusk" | "midday";
+export type CameraMove =
+  | "push-in" | "pull-out" | "pan-left" | "pan-right"
+  | "tilt-up" | "tilt-down" | "crane-up" | "orbit-left" | "orbit-right";
+export type CameraAngle = "low" | "eye" | "high" | "wide" | "close";
+export type Extra = "birds" | "clouds" | "fog" | "embers" | "dust" | "stars" | "rays";
+
+export interface EpisodeShot {
+  id: string;
+  text: string;
+  caption?: string;
+  description: string;
+  environment: Environment;
+  lighting: Lighting;
+  camera: { move: CameraMove; angle: CameraAngle; intensity?: number };
+  extras?: Extra[];
+  seed: number;
+  highlightWords: string[];
+  showVerse?: boolean;
+  showCta?: boolean;
+}
+
 export interface HikayaEpisodeProps {
   seriesTitle: string;
   channelHandle: string;
@@ -584,104 +727,18 @@ export interface HikayaEpisodeProps {
   };
   cues: EpisodeCue[];
   scenes: EpisodeScene[];
+  shots?: EpisodeShot[];
+  verse?: { ayah: string; ref: string };
 }
 
 export const FPS = 30;
 
-export const cues: EpisodeCue[] = [
-  {
-    id: "cue-1",
-    startSec: 0,
-    endSec: 3,
-    durationInFrames: 90,
-    text: ${j(v.hook)},
-    headline: ${j(displayTitle)},
-    supportingText: "توقف لحظة وتأمل",
-    highlightWords: ${j(s.highlights.hook)},
-    visualTheme: "hook99",
-  },
-  {
-    id: "cue-2",
-    startSec: 3,
-    endSec: 15,
-    durationInFrames: 360,
-    text: ${j(v.tension)},
-    headline: ${j(s.headlines.tension)},
-    supportingText: ${j(topic.title)},
-    highlightWords: ${j(s.highlights.tension)},
-    visualTheme: "shock100",
-  },
-  {
-    id: "cue-3",
-    startSec: 15,
-    endSec: 25,
-    durationInFrames: 300,
-    text: ${j(v.turning)},
-    headline: ${j(s.headlines.turning)},
-    supportingText: ${j(verse)},
-    highlightWords: ${j(s.highlights.turning)},
-    visualTheme: "path",
-  },
-  {
-    id: "cue-4",
-    startSec: 25,
-    endSec: 35,
-    durationInFrames: 300,
-    text: ${j(v.relief)},
-    headline: ${j(s.headlines.relief)},
-    supportingText: "ومن ضاقت به الدنيا فليستعن بالله",
-    highlightWords: ${j(s.highlights.relief)},
-    visualTheme: "mercy",
-    showSourceNote: true,
-  },
-];
+export const cues: EpisodeCue[] = [];
 
-export const scenes: EpisodeScene[] = [
-  {
-    id: "scene-1-hook",
-    art: ${j(plan.art[0])},
-    badgeText: ${j(plan.badges[0])},
-    headline: ${j(displayTitle)},
-    supportingText: "توقف لحظة وتأمل",
-    narration: ${j(v.hook)},
-    durationInFrames: 90,
-    highlightWords: ${j(s.highlights.hook)},
-    visualTheme: "hook99",
-  },
-  {
-    id: "scene-2-tension",
-    art: ${j(plan.art[1])},
-    badgeText: ${j(plan.badges[1])},
-    headline: ${j(s.headlines.tension)},
-    supportingText: ${j(topic.title)},
-    narration: ${j(v.tension)},
-    durationInFrames: 360,
-    highlightWords: ${j(s.highlights.tension)},
-    visualTheme: "shock100",
-  },
-  {
-    id: "scene-3-turning",
-    art: ${j(plan.art[2])},
-    badgeText: ${j(plan.badges[2])},
-    headline: ${j(s.headlines.turning)},
-    supportingText: ${j(verse)},
-    narration: ${j(v.turning)},
-    durationInFrames: 300,
-    highlightWords: ${j(s.highlights.turning)},
-    visualTheme: "path",
-  },
-  {
-    id: "scene-4-relief",
-    art: ${j(plan.art[3])},
-    badgeText: ${j(plan.badges[3])},
-    headline: ${j(s.headlines.relief)},
-    supportingText: "ومن ضاقت به الدنيا فليستعن بالله",
-    narration: ${j(v.relief)},
-    durationInFrames: 300,
-    highlightWords: ${j(s.highlights.relief)},
-    visualTheme: "mercy",
-    showSourceNote: true,
-  },
+export const scenes: EpisodeScene[] = [];
+
+export const shots: EpisodeShot[] = [
+${shotsTs}
 ];
 
 export const episodeProps: HikayaEpisodeProps = {
@@ -702,101 +759,157 @@ export const episodeProps: HikayaEpisodeProps = {
   },
   cues,
   scenes,
+  shots,
+  verse: ${verse ? j(verse) : "undefined"},
 };
 
 export const TOTAL_DURATION_IN_FRAMES = 1050;
 `;
 
   const description = [
-    s.title,
+    ep.title,
     "",
-    s.description,
+    ep.description,
     "",
     ...(topic.ayah ? [`﴿${topic.ayah.text}﴾ [${topic.ayah.ref}]`, ""] : []),
     'اكتب "الحمد لله" إن أراح هذا قلبك، واشترك في القناة لتصلك قصة جديدة.',
     "",
     `${BASE_TAGS} ${topic.tags || ""}`.trim(),
   ].join("\n");
-
   const metadataContent = [`TITLE: ${shortTitle}`, "", "DESCRIPTION:", description].join("\n");
   return { tsContent, metadataContent, shortTitle };
 }
 
+export function buildStoryboard(topic, ep, extra = {}) {
+  const words = ep.shots.map((s) => wordCount(s.text));
+  const secs = (w) => (w / 2).toFixed(1);
+  const lines = [
+    `# القصة المصوَّرة: ${topic.title}`,
+    "",
+    `- **عدد اللقطات:** ${ep.shots.length} | **الكلمات:** ${words.reduce((a, b) => a + b, 0)} | **المدة التقديرية:** ${secs(words.reduce((a, b) => a + b, 0))} ثانية`,
+    `- **بذرة الحلقة:** ${extra.runSeed ?? ""} (تغيّر أشكال الجبال والنجوم والكثبان في كل حلقة)`,
+    "",
+  ];
+  ep.shots.forEach((s, i) => {
+    lines.push(`### لقطة ${i + 1} — ≈${secs(words[i])} ثانية`);
+    lines.push(`- **التعليق:** ${s.text}`);
+    lines.push(`- **الوصف:** ${s.description}`);
+    lines.push(`- **البيئة:** ${ENV_AR[s.environment]} | **الإضاءة:** ${LIGHT_AR[s.lighting]}`);
+    lines.push(`- **حركة الكاميرا:** ${MOVE_AR[s.camera.move]} | **الزاوية:** ${ANGLE_AR[s.camera.angle]}${s.extras?.length ? ` | **مؤثرات:** ${s.extras.join("، ")}` : ""}`);
+    if (s.showVerse && topic.ayah) lines.push(`- **على الشاشة:** ﴿${topic.ayah.text}﴾ — ${topic.ayah.ref}`);
+    lines.push("");
+  });
+  return lines.join("\n");
+}
+
 // ───────────── التشغيل ─────────────
 async function main() {
-  console.log("✍️ [كاتب المحتوى] بدأ تأليف السيناريو...");
+  console.log("🎬 [كاتب المحتوى] بدأ تأليف القصة المصوَّرة...");
   const history = safeReadJson(historyPath, { episodes: [] });
   const requested = (process.env.TOPIC || "").trim();
   const { topic, source } = pickTopic(requested, history);
   console.log(`📌 الموضوع: ${topic.title} (${source === "rotation" ? "اختاره الكاتب بالتناوب" : source === "requested-matched" ? "طلبته أنت وله حقائق معتمدة" : "طلبته أنت ولا حقائق معتمدة له: تشدد المراجعة"})`);
 
-  const report = { createdAt: new Date().toISOString(), topicId: topic.id, source, attempts: 0, reviewer: null, usedGemini: false, model: null };
-  let script = null;
+  const recentSequences = (history.episodes || []).slice(0, 5).map((e) => e.signature).filter((s) => Array.isArray(s) && s.length);
+  const runSeed = Number(process.env.WRITER_SEED) || (Date.now() % 2147483647);
+  const report = { createdAt: new Date().toISOString(), topicId: topic.id, source, attempts: 0, reviewer: null, usedGemini: false, model: null, runSeed };
 
+  let ep = null;
   try {
     let errors = [];
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS && !script; attempt++) {
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS && !ep; attempt++) {
       report.attempts = attempt;
-      const gen = await gemini(writerPrompt(topic, errors), { temperature: attempt === 1 ? 0.7 : attempt === 2 ? 0.4 : 0.2 });
+      const gen = await gemini(directorPrompt(topic, errors, recentSequences), { temperature: attempt === 1 ? 0.8 : attempt === 2 ? 0.5 : 0.3 });
       report.model = gen.model;
       let parsed;
       try { parsed = parseJson(gen.text); } catch (e) { errors = [e.message]; console.warn(`⚠️ محاولة ${attempt}: ${e.message}`); continue; }
-      const v = validateScript(parsed, topic);
-      if (v.errors.length) { errors = v.errors; console.warn(`⚠️ محاولة ${attempt}: ${v.errors.join(" | ")}`); continue; }
+      const v = validateShots(parsed, topic, recentSequences);
+      report.similarity = v.similarity;
+      if (v.errors.length) { errors = v.errors.slice(0, 12); console.warn(`⚠️ محاولة ${attempt}: ${v.errors.slice(0, 4).join(" | ")}${v.errors.length > 4 ? ` (+${v.errors.length - 4})` : ""}`); continue; }
 
-      // مراجعة ثانية: لا يُعتمد السيناريو إلا بموافقة المراجع
       let verdict = null;
       for (let r = 1; r <= 3 && !verdict; r++) {
-        try { verdict = parseJson((await gemini(reviewerPrompt(topic, v.script), { temperature: 0 })).text); }
+        try { verdict = parseJson((await gemini(reviewerPrompt(topic, v.title, v.shots), { temperature: 0 })).text); }
         catch (e) { console.warn(`⚠️ تعذرت المراجعة (${r}): ${e.message}`); await sleep(2000); }
       }
       report.reviewer = verdict;
-      if (!verdict) { errors = ["تعذرت مراجعة السيناريو تقنياً"]; break; }
+      if (!verdict) { errors = ["تعذرت مراجعة القصة تقنياً"]; break; }
       if (verdict.ok !== true) {
-        errors = (verdict.issues || ["رفض المراجع السيناريو"]).map((i) => `المراجع: ${i}`);
+        errors = (verdict.issues || ["رفض المراجع القصة"]).map((i) => `المراجع: ${i}`);
         console.warn(`⚠️ المراجع رفض محاولة ${attempt}: ${errors.join(" | ")}`);
         continue;
       }
-      script = v.script;
+      ep = { title: v.title, description: v.description, shots: v.shots, total: v.total };
       report.usedGemini = true;
-      const voice = await diacritizeScript(script);
-      if (voice) {
-        script.voice = voice;
-        report.diacritized = true;
-      } else {
-        report.diacritized = false;
-        console.warn("⚠️ تعذر التشكيل الموثوق: سيُستخدم النص بلا تشكيل (قد يتأثر النطق).");
-      }
     }
-    if (!script) throw new Error(`لم يُعتمد سيناريو بعد ${MAX_ATTEMPTS} محاولات. آخر الملاحظات: ${errors.join(" | ")}`);
+    if (!ep) throw new Error(`لم تُعتمد قصة بعد ${MAX_ATTEMPTS} محاولات. آخر الملاحظات: ${errors.join(" | ")}`);
   } catch (err) {
     if (process.env.ALLOW_TEMPLATE_FALLBACK === "1") {
       console.warn(`⚠️ ${err.message}\n   سيُستخدم النص العام الاحتياطي (ALLOW_TEMPLATE_FALLBACK=1).`);
-      script = genericScript(topic.title);
+      const g = genericShots();
+      ep = { title: g.title, description: g.description, shots: g.shots, total: g.shots.reduce((a, s) => a + wordCount(s.text), 0) };
       report.fallback = true;
     } else {
       report.error = err.message;
       fs.writeFileSync(writerReportPath, JSON.stringify(report, null, 2), "utf8");
-      console.error(`❌ [كاتب المحتوى] لن يُكتب سيناريو غير موثوق: ${err.message}`);
+      console.error(`❌ [كاتب المحتوى] لن تُكتب قصة غير موثوقة: ${err.message}`);
       console.error("   لم يتغير src/episodeProps.ts. تحقق من GEMINI_API_KEY، أو أعد التشغيل.");
       process.exit(1);
     }
   }
 
-  const built = buildFiles(topic, script);
+  // معرّفات وبذور فريدة لكل لقطة (تضمن أن شكل الحلقة لا يطابق ما قبلها حتى لو تكرر الموضوع)
+  ep.shots.forEach((s, i) => {
+    s.id = `shot-${String(i + 1).padStart(2, "0")}`;
+    s.seed = (hash32(`${topic.id}:${runSeed}:${i}`) % 2147483000) + 1;
+  });
+  // الآية تظهر عند لحظة اللجوء إلى الله (لقطة سماء الليل الأقرب إلى 60% من القصة)، ثم اللقطة التالية
+  if (topic.ayah) {
+    const n = ep.shots.length;
+    const target = Math.round(0.62 * (n - 1));
+    let idx = target;
+    let best = 99;
+    ep.shots.forEach((s, i) => {
+      if (s.environment === "night-sky" && i < n - 1 && Math.abs(i - target) < best) { best = Math.abs(i - target); idx = i; }
+    });
+    ep.shots[idx].showVerse = true;
+    if (idx + 1 < n - 1) ep.shots[idx + 1].showVerse = true;
+  }
+  ep.shots[ep.shots.length - 1].showCta = true;
+
+  // تشكيل النص للصوت (الشاشة تعرض نصاً بلا تشكيل)
+  const voice = await diacritizeLines(ep.shots.map((s) => s.text));
+  if (voice) {
+    ep.shots.forEach((s, i) => { s.voice = voice[i]; });
+    report.diacritized = true;
+  } else {
+    report.diacritized = false;
+    console.warn("⚠️ تعذر التشكيل الموثوق: سيُستخدم النص بلا تشكيل (قد يتأثر النطق).");
+  }
+
+  const built = buildFiles(topic, ep);
   fs.writeFileSync(propsPath, built.tsContent, "utf8");
   fs.writeFileSync(metadataPath, built.metadataContent, "utf8");
-  report.totalWords = script.totalWords;
+  const storyboard = buildStoryboard(topic, ep, { runSeed });
+  fs.writeFileSync(storyboardPath, storyboard, "utf8");
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, storyboard + "\n"); } catch { /* تجاهل */ }
+  }
+
+  const signature = ep.shots.map(shotKey);
+  report.totalWords = ep.total;
+  report.shots = ep.shots.length;
+  report.signature = signature;
   fs.writeFileSync(writerReportPath, JSON.stringify(report, null, 2), "utf8");
 
   history.episodes = Array.isArray(history.episodes) ? history.episodes : [];
-  history.episodes.unshift({ createdAt: report.createdAt, topicId: topic.id, topic: topic.title, title: built.shortTitle, totalFrames: 1050 });
+  history.episodes.unshift({ createdAt: report.createdAt, topicId: topic.id, topic: topic.title, title: built.shortTitle, totalFrames: 1050, runSeed, signature });
   history.episodes = history.episodes.slice(0, 50);
   fs.writeFileSync(historyPath, JSON.stringify(history, null, 2), "utf8");
 
-  console.log(`✅ تم تحديث src/episodeProps.ts (${script.totalWords || "؟"} كلمة)`);
+  console.log(`✅ تم تحديث src/episodeProps.ts: ${ep.shots.length} لقطة، ${ep.total} كلمة (≈${(ep.total / 2).toFixed(0)} ثانية)`);
   console.log(`📝 العنوان: ${built.shortTitle}`);
-  console.log("📄 تم حفظ العنوان والوصف في out/metadata.txt");
+  console.log("📄 العنوان والوصف في out/metadata.txt، والقصة المصورة في out/storyboard.md");
 }
 
 import { fileURLToPath } from "node:url";
