@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   AbsoluteFill,
   Audio,
+  Easing,
   Sequence,
   cancelRender,
   continueRender,
@@ -22,6 +23,249 @@ const FONT_CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@500;700;800;900&family=Tajawal:wght@500;700;800&display=swap');
 `;
 
+/* ══════════════════════════════════════════════════════════════════
+   نظام التنويع ومنع المشاهد الثابتة (Anti-Static Variation Engine)
+   ──────────────────────────────────────────────────────────────────
+   القاعدة: لا يوجد أي مشهد ثابت، وكل فيديو يحصل على خطة بصرية مختلفة.
+
+   1) كل مشهد يُقسَّم تلقائياً إلى «لقطات» (shots) لا تزيد مدة اللقطة
+      عن maxShotSeconds (الافتراضي 3 ثوانٍ). عند كل لقطة يتغير:
+      الرسم، حركة الكاميرا، أسلوب دخول الرسم، موضع البطاقة وشكلها،
+      واتجاه التعكيس، وأسلوب ظهور الكلمات.
+   2) كل لقطة فيها حركة كاميرا إلزامية (تكبير/تصغير/انسحاب/دوران خفيف)
+      + طبقة جزيئات وأشعة متحركة دائماً، فلا يوجد إطار «جامد».
+   3) الخطة كلها تُولَّد من بذرة (seed) ثابتة داخل الفيديو الواحد
+      (مهم لثبات الرندر بين الإطارات) ومختلفة من فيديو لآخر:
+        - تلقائياً: البذرة تُشتق من نص الحلقة، فكل حلقة جديدة = خطة جديدة.
+        - يدوياً: مرّر variationSeed جديداً مع كل رندر:
+          npx remotion render HikayaEpisode out.mp4 \
+            --props='{"variationSeed": 20261209}'
+   ══════════════════════════════════════════════════════════════════ */
+
+export type HikayaTemplateProps = HikayaEpisodeProps & {
+  /** بذرة التنويع. غيّرها مع كل فيديو لتحصل على خطة مشاهد مختلفة. */
+  variationSeed?: number | string;
+  /** أقصى مدة للقطة واحدة بالثواني قبل فرض تغيير بصري (الافتراضي 3). */
+  maxShotSeconds?: number;
+};
+
+type SceneExtras = {
+  art?: string;
+  /** اختياري: قائمة رسوم مسموحة لهذا المشهد لإبقاء التنويع متوافقاً مع القصة. */
+  artPool?: string[];
+};
+
+type CameraMove = {
+  name: string;
+  zoom: [number, number];
+  panX: [number, number];
+  panY: [number, number];
+  rotate: [number, number];
+};
+
+type EnterKind = "slideX" | "zoom" | "rise" | "tilt";
+type WordAnim = "rise" | "pop" | "slide" | "drop";
+
+interface ShotPlan {
+  startFrame: number;
+  endFrame: number;
+  art: string;
+  cam: CameraMove;
+  enter: EnterKind;
+  wordAnim: WordAnim;
+  flip: boolean;
+  illustrationOrder: number;
+  radius: string;
+}
+
+const ALL_ARTS = [
+  "cliff",
+  "whale",
+  "prayer",
+  "dawn",
+  "night",
+  "desert",
+  "cave",
+  "sea",
+  "ship",
+  "fire",
+  "well",
+  "palm",
+];
+
+const THEME_POOLS: Record<string, string[]> = {
+  hook99: ["cliff", "night", "desert", "cave", "well", "sea"],
+  shock100: ["whale", "sea", "ship", "fire", "cave", "night"],
+  path: ["prayer", "night", "desert", "palm", "dawn", "well"],
+  mercy: ["dawn", "palm", "prayer", "night", "sea"],
+};
+
+const defaultArtForTheme = (theme: EpisodeScene["visualTheme"]) =>
+  theme === "hook99"
+    ? "cliff"
+    : theme === "shock100"
+    ? "whale"
+    : theme === "path"
+    ? "prayer"
+    : "dawn";
+
+// كل حركات الكاميرا فيها تغيّر حقيقي في الزوم أو الإزاحة (لا حركة صفرية)
+const CAMERA_MOVES: CameraMove[] = [
+  { name: "pushIn", zoom: [1.0, 1.1], panX: [0, 0], panY: [0, 0], rotate: [0, 0] },
+  { name: "pullOut", zoom: [1.12, 1.0], panX: [0, 0], panY: [0, 0], rotate: [0, 0] },
+  { name: "panLeft", zoom: [1.06, 1.09], panX: [46, -46], panY: [0, 0], rotate: [0, 0] },
+  { name: "panRight", zoom: [1.06, 1.09], panX: [-46, 46], panY: [0, 0], rotate: [0, 0] },
+  { name: "driftUp", zoom: [1.04, 1.1], panX: [0, 0], panY: [34, -34], rotate: [0, 0] },
+  { name: "driftDown", zoom: [1.1, 1.04], panX: [0, 0], panY: [-34, 34], rotate: [0, 0] },
+  { name: "diagIn", zoom: [1.0, 1.09], panX: [-26, 26], panY: [22, -22], rotate: [-0.6, 0.6] },
+  { name: "spiral", zoom: [1.04, 1.12], panX: [0, 0], panY: [0, 0], rotate: [-1.4, 1.4] },
+];
+
+const ENTER_KINDS: EnterKind[] = ["slideX", "zoom", "rise", "tilt"];
+const WORD_ANIMS: WordAnim[] = ["rise", "pop", "slide", "drop"];
+const RADIUS_OPTIONS = [
+  "36px",
+  "200px 200px 36px 36px", // شكل محراب
+  "180px",
+  "36px 120px 36px 120px",
+];
+
+const hashString = (s: string) => {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+};
+
+// مولّد أرقام عشوائية حتمي: نفس البذرة = نفس النتيجة في كل إطار وكل عامل رندر
+const mulberry32 = (seed: number) => {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
+
+const resolveSeed = (data: HikayaTemplateProps) => {
+  const s = data.variationSeed;
+  if (s !== undefined && s !== null && s !== "") {
+    return typeof s === "number" ? s >>> 0 : hashString(String(s));
+  }
+  // بدون بذرة يدوية: نشتقها من محتوى الحلقة، فكل حلقة جديدة تحصل على خطة مختلفة
+  return hashString(
+    `${data.seriesTitle}|${data.scenes
+      .map((sc) => `${sc.id}:${sc.narration || sc.headline}`)
+      .join("|")}`
+  );
+};
+
+const planEpisode = (
+  scenes: EpisodeScene[],
+  durations: number[],
+  seed: number,
+  fps: number,
+  maxShotSec: number
+): ShotPlan[][] => {
+  const rnd = mulberry32(seed);
+  const maxShotFrames = Math.max(30, Math.round(maxShotSec * fps));
+
+  const pickFrom = <T,>(arr: T[], avoid: T[]): T => {
+    const opts = arr.filter((a) => !avoid.includes(a));
+    const src = opts.length ? opts : arr;
+    return src[Math.floor(rnd() * src.length)];
+  };
+
+  let lastArt = "";
+  let lastCam = "";
+  let lastEnter: EnterKind | "" = "";
+  let lastWord: WordAnim | "" = "";
+  let lastOrder = 0;
+
+  return scenes.map((scene, i) => {
+    const extra = scene as EpisodeScene & SceneExtras;
+    const total = Math.max(1, durations[i]);
+    const count = Math.max(1, Math.ceil(total / maxShotFrames));
+    const baseArt = extra.art || defaultArtForTheme(scene.visualTheme);
+    const pool =
+      extra.artPool && extra.artPool.length
+        ? extra.artPool
+        : THEME_POOLS[scene.visualTheme as string] || ALL_ARTS;
+
+    const shots: ShotPlan[] = [];
+    for (let k = 0; k < count; k++) {
+      const startFrame = Math.round((total * k) / count);
+      const endFrame = Math.round((total * (k + 1)) / count);
+
+      // أول لقطة تحافظ على رسم المشهد الأصلي (وفاءً للقصة) ما لم يتكرر مع اللقطة السابقة
+      let art = k === 0 ? baseArt : pickFrom(pool, [lastArt]);
+      if (art === lastArt) art = pickFrom(pool, [lastArt]);
+
+      const cam = pickFrom(
+        CAMERA_MOVES.map((c) => c.name),
+        [lastCam]
+      );
+      const enter = pickFrom(ENTER_KINDS, [lastEnter as EnterKind]);
+      const wordAnim = pickFrom(WORD_ANIMS, [lastWord as WordAnim]);
+      const illustrationOrder = rnd() < 0.34 ? 1 : -1;
+      const flip = rnd() < 0.5;
+      const radius = pickFrom(RADIUS_OPTIONS, []);
+
+      shots.push({
+        startFrame,
+        endFrame,
+        art,
+        cam: CAMERA_MOVES.find((c) => c.name === cam) || CAMERA_MOVES[0],
+        enter,
+        wordAnim,
+        flip,
+        illustrationOrder:
+          illustrationOrder === lastOrder && rnd() < 0.5
+            ? -illustrationOrder
+            : illustrationOrder,
+        radius,
+      });
+
+      lastArt = art;
+      lastCam = cam;
+      lastEnter = enter;
+      lastWord = wordAnim;
+      lastOrder = shots[shots.length - 1].illustrationOrder;
+    }
+    return shots;
+  });
+};
+
+// أمر الحماية: يوقف الرندر إذا وُجدت لقطة طويلة أو بلا حركة كاميرا
+const enforceNoStaticScenes = (plan: ShotPlan[][], maxShotSec: number, fps: number) => {
+  const maxFrames = Math.round(maxShotSec * fps) + 2;
+  plan.forEach((shots, si) =>
+    shots.forEach((s, k) => {
+      const len = s.endFrame - s.startFrame;
+      const travel =
+        Math.abs(s.cam.zoom[1] - s.cam.zoom[0]) * 100 +
+        Math.abs(s.cam.panX[1] - s.cam.panX[0]) / 10 +
+        Math.abs(s.cam.panY[1] - s.cam.panY[0]) / 10 +
+        Math.abs(s.cam.rotate[1] - s.cam.rotate[0]);
+      if (len > maxFrames || travel < 3) {
+        cancelRender(
+          new Error(
+            `مشهد ثابت مرفوض: المشهد ${si + 1} اللقطة ${k + 1} (طول=${len} إطار، حركة=${travel.toFixed(
+              1
+            )}). قلّل maxShotSeconds أو عدّل حركة الكاميرا.`
+          )
+        );
+      }
+    })
+  );
+};
+
+const stripArabicDiacritics = (input: string) =>
+  input.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, "");
+
 interface CueTimingItem {
   index: number;
   startFrame: number;
@@ -36,9 +280,6 @@ interface SpeechTimingData {
   cuesTiming: CueTimingItem[];
 }
 
-const stripArabicDiacritics = (input: string) =>
-  input.replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, "");
-
 // مسار موجة متكرر (دورته 200) يُزاح أفقياً لتبدو متحركة بسلاسة
 const wavePath = (y: number, amp: number) => {
   let d = `M -400 ${y} Q -350 ${y - amp} -300 ${y}`;
@@ -52,6 +293,75 @@ const STAR_POINTS: Array<[number, number, number]> = [
   [130, 175, 1.4], [575, 62, 1.8], [40, 110, 1.6], [480, 160, 1.4],
 ];
 
+/* ── طبقة محيطية متحركة دائماً (جزيئات + أشعة ضوء) ── */
+const AmbientLayer: React.FC<{
+  seed: number;
+  frame: number;
+  accent: string;
+  dark: boolean;
+}> = ({ seed, frame, accent, dark }) => {
+  const { width, height } = useVideoConfig();
+
+  const particles = useMemo(() => {
+    const r = mulberry32(seed);
+    return Array.from({ length: 22 }, () => ({
+      x: r() * width,
+      y0: r() * height,
+      speed: 0.6 + r() * 1.8,
+      size: 3 + r() * 7,
+      phase: r() * Math.PI * 2,
+      sway: 10 + r() * 30,
+    }));
+  }, [seed, width, height]);
+
+  const rayPhase = (seed % 628) / 100;
+  const rayAngle = (base: number, k: number) =>
+    base + Math.sin(frame * 0.012 + rayPhase + k) * 10;
+
+  return (
+    <AbsoluteFill style={{ pointerEvents: "none", zIndex: 2, overflow: "hidden" }}>
+      {[
+        { left: "18%", base: 16, k: 0 },
+        { left: "68%", base: -18, k: 2 },
+      ].map((ray, i) => (
+        <div
+          key={`ray${i}`}
+          style={{
+            position: "absolute",
+            top: "-12%",
+            left: ray.left,
+            width: 260,
+            height: height * 1.6,
+            transformOrigin: "top center",
+            transform: `rotate(${rayAngle(ray.base, ray.k)}deg)`,
+            background: `linear-gradient(180deg, ${accent}${dark ? "26" : "1c"} 0%, transparent 70%)`,
+            opacity: 0.55 + 0.3 * Math.sin(frame * 0.03 + i),
+          }}
+        />
+      ))}
+      {particles.map((p, i) => {
+        const y = (((p.y0 - frame * p.speed) % height) + height) % height;
+        const x = p.x + Math.sin(frame * 0.03 + p.phase) * p.sway;
+        return (
+          <div
+            key={`p${i}`}
+            style={{
+              position: "absolute",
+              left: x,
+              top: y,
+              width: p.size,
+              height: p.size,
+              borderRadius: "50%",
+              backgroundColor: accent,
+              opacity: 0.2 + 0.45 * Math.abs(Math.sin(frame * 0.05 + p.phase)),
+            }}
+          />
+        );
+      })}
+    </AbsoluteFill>
+  );
+};
+
 const SceneRectangleIllustration: React.FC<{
   theme: EpisodeScene["visualTheme"];
   palette: HikayaEpisodeProps["palette"];
@@ -61,7 +371,20 @@ const SceneRectangleIllustration: React.FC<{
   sceneIndex: number;
   art?: string;
   badgeText?: string;
-}> = ({ theme, palette, isDark, progress, frame, sceneIndex, art, badgeText }) => {
+  radius?: string;
+  flip?: boolean;
+}> = ({
+  theme,
+  palette,
+  isDark,
+  progress,
+  frame,
+  sceneIndex,
+  art,
+  badgeText,
+  radius = "36px",
+  flip = false,
+}) => {
   const drift = interpolate(progress, [0, 1], [-1, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
@@ -69,15 +392,7 @@ const SceneRectangleIllustration: React.FC<{
   const floatY = Math.sin(frame * 0.08 + sceneIndex) * 8;
   const isMercy = theme === "mercy";
 
-  const kind =
-    art ||
-    (theme === "hook99"
-      ? "cliff"
-      : theme === "shock100"
-      ? "whale"
-      : theme === "path"
-      ? "prayer"
-      : "dawn");
+  const kind = art || defaultArtForTheme(theme);
 
   const starNodes = STAR_POINTS.map(([x, y, r], i) => (
     <circle
@@ -106,7 +421,7 @@ const SceneRectangleIllustration: React.FC<{
         position: "relative",
         width: 820,
         height: 360,
-        borderRadius: 36,
+        borderRadius: radius,
         overflow: "hidden",
         border: `2px solid ${palette.accent}66`,
         background: isMercy
@@ -130,6 +445,9 @@ const SceneRectangleIllustration: React.FC<{
           inset: 0,
           width: "100%",
           height: "100%",
+          // حركة بطيئة داخل البطاقة نفسها + تعكيس أفقي حسب اللقطة
+          transform: `scale(${1 + progress * 0.07}) scaleX(${flip ? -1 : 1})`,
+          transformOrigin: "center center",
         }}
       >
         <defs>
@@ -607,6 +925,8 @@ const SceneView: React.FC<{
   sceneIndex: number;
   totalScenes: number;
   actualDurationSec?: number;
+  shots: ShotPlan[];
+  seed: number;
 }> = ({
   scene,
   palette,
@@ -617,13 +937,30 @@ const SceneView: React.FC<{
   sceneIndex,
   totalScenes,
   actualDurationSec,
+  shots,
+  seed,
 }) => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
 
+  // تقدّم المشهد كله (لشريط التقدم)
   const progress = interpolate(frame, [0, durationInFrames], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
+  });
+
+  // ── اللقطة الحالية داخل المشهد ──
+  let shotIndex = 0;
+  for (let i = 0; i < shots.length; i++) {
+    if (frame >= shots[i].startFrame) shotIndex = i;
+  }
+  const shot = shots[shotIndex] || shots[0];
+  const shotLen = Math.max(1, shot.endFrame - shot.startFrame);
+  const shotFrame = Math.max(0, frame - shot.startFrame);
+  const shotProgress = interpolate(shotFrame, [0, shotLen], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+    easing: Easing.inOut(Easing.quad),
   });
 
   const fadeIn = interpolate(frame, [0, 6], [0.78, 1], {
@@ -631,18 +968,53 @@ const SceneView: React.FC<{
     extrapolateRight: "clamp",
   });
 
-  const camZoom = interpolate(progress, [0, 1], [1.0, 1.06], {
+  // ── كاميرا متحركة دائماً في كل لقطة ──
+  const camZoom = interpolate(shotProgress, [0, 1], shot.cam.zoom);
+  const camPanX = interpolate(shotProgress, [0, 1], shot.cam.panX);
+  const camPanY = interpolate(shotProgress, [0, 1], shot.cam.panY);
+  const camRotate = interpolate(shotProgress, [0, 1], shot.cam.rotate);
+
+  // ── دخول بطاقة الرسم عند بداية كل لقطة ──
+  const enterT = interpolate(shotFrame, [0, 12], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
+    easing: Easing.out(Easing.cubic),
   });
-  const camPanX = interpolate(progress, [0, 1], [-18, 18], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
-  const camPanY = interpolate(progress, [0, 1], [12, -12], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
+  const illustrationEnter: React.CSSProperties = (() => {
+    switch (shot.enter) {
+      case "slideX":
+        return {
+          opacity: enterT,
+          transform: `translateX(${(1 - enterT) * (shot.flip ? -150 : 150)}px)`,
+        };
+      case "zoom":
+        return {
+          opacity: enterT,
+          transform: `scale(${1.3 - 0.3 * enterT})`,
+        };
+      case "rise":
+        return {
+          opacity: enterT,
+          transform: `translateY(${(1 - enterT) * 90}px)`,
+        };
+      default:
+        return {
+          opacity: enterT,
+          transform: `rotate(${(1 - enterT) * (shot.flip ? -6 : 6)}deg) scale(${
+            0.85 + 0.15 * enterT
+          })`,
+        };
+    }
+  })();
+
+  // وميض ذهبي سريع عند كل قطع بين لقطتين (إشارة بصرية واضحة للتغيير)
+  const isCut = shotIndex > 0 || sceneIndex > 0;
+  const cutFlash = isCut
+    ? interpolate(shotFrame, [0, 8], [0.34, 0], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+      })
+    : 0;
 
   const cleanNarration = useMemo(
     () => stripArabicDiacritics(scene.narration || scene.headline),
@@ -723,8 +1095,26 @@ const SceneView: React.FC<{
     config: { damping: 14, stiffness: 210, mass: 0.65 },
   });
 
-  const inTranslateY = interpolate(enterSpring, [0, 1], [40, 0]);
-  const inScale = interpolate(enterSpring, [0, 1], [0.76, 1.03]);
+  // أسلوب ظهور الكلمة يتغير من لقطة لأخرى
+  const wk = shot.wordAnim;
+  const inTranslateY =
+    wk === "rise"
+      ? interpolate(enterSpring, [0, 1], [40, 0])
+      : wk === "drop"
+      ? interpolate(enterSpring, [0, 1], [-50, 0])
+      : 0;
+  const inTranslateX =
+    wk === "slide"
+      ? interpolate(enterSpring, [0, 1], [shot.flip ? -80 : 80, 0])
+      : 0;
+  const inScale =
+    wk === "pop"
+      ? interpolate(enterSpring, [0, 1], [0.4, 1.05])
+      : wk === "drop"
+      ? interpolate(enterSpring, [0, 1], [1.15, 1.03])
+      : wk === "slide"
+      ? interpolate(enterSpring, [0, 1], [0.9, 1.02])
+      : interpolate(enterSpring, [0, 1], [0.76, 1.03]);
   const settleScale = interpolate(localFrame, [0, activeSpan], [1.03, 1.0], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
@@ -765,6 +1155,9 @@ const SceneView: React.FC<{
   const secondaryTextColor = isDarkEmphasis ? "#E5D8C5" : palette.primary;
   const isLastScene = sceneIndex === totalScenes - 1;
 
+  // تنفّس خفيف للنصوص الثانوية حتى لا يبقى أي عنصر جامد
+  const breathe = Math.sin(frame * 0.06) * 4;
+
   return (
     <AbsoluteFill
       dir="rtl"
@@ -779,7 +1172,7 @@ const SceneView: React.FC<{
 
       <AbsoluteFill
         style={{
-          transform: `translate3d(${camPanX}px, ${camPanY}px, 0) scale(${camZoom})`,
+          transform: `translate3d(${camPanX}px, ${camPanY}px, 0) scale(${camZoom}) rotate(${camRotate}deg)`,
           transformOrigin: "center center",
         }}
       >
@@ -813,6 +1206,14 @@ const SceneView: React.FC<{
         />
       </AbsoluteFill>
 
+      {/* طبقة حركة محيطية دائمة */}
+      <AmbientLayer
+        seed={seed ^ Math.imul(sceneIndex + 1, 7919)}
+        frame={frame}
+        accent={palette.accent}
+        dark={isDarkEmphasis}
+      />
+
       <div
         style={{
           position: "relative",
@@ -843,6 +1244,7 @@ const SceneView: React.FC<{
               height: 11,
               borderRadius: "50%",
               backgroundColor: palette.accent,
+              transform: `scale(${1 + Math.sin(frame * 0.12) * 0.25})`,
             }}
           />
           <span
@@ -892,19 +1294,29 @@ const SceneView: React.FC<{
           })`,
         }}
       >
-        <SceneRectangleIllustration
-          theme={scene.visualTheme}
-          palette={palette}
-          isDark={isDarkEmphasis}
-          progress={progress}
-          frame={frame}
-          sceneIndex={sceneIndex}
-          art={(scene as { art?: string }).art}
-          badgeText={scene.badgeText}
-        />
+        <div
+          style={{
+            order: shot.illustrationOrder,
+            ...illustrationEnter,
+          }}
+        >
+          <SceneRectangleIllustration
+            theme={scene.visualTheme}
+            palette={palette}
+            isDark={isDarkEmphasis}
+            progress={shotProgress}
+            frame={frame}
+            sceneIndex={sceneIndex}
+            art={shot.art}
+            badgeText={scene.badgeText}
+            radius={shot.radius}
+            flip={shot.flip}
+          />
+        </div>
 
         <div
           style={{
+            order: 0,
             position: "relative",
             minHeight: 185,
             width: "100%",
@@ -947,7 +1359,7 @@ const SceneView: React.FC<{
                 border: isHighlighted
                   ? `1.5px solid ${palette.accent}66`
                   : "1.5px solid transparent",
-                transform: `translate3d(0, ${inTranslateY}px, 0) scale(${
+                transform: `translate3d(${inTranslateX}px, ${inTranslateY}px, 0) scale(${
                   inScale * settleScale
                 })`,
               }}
@@ -972,6 +1384,7 @@ const SceneView: React.FC<{
         {cleanSupporting && (
           <p
             style={{
+              order: 0,
               margin: 0,
               fontSize: 34,
               lineHeight: 1.5,
@@ -979,6 +1392,7 @@ const SceneView: React.FC<{
               color: secondaryTextColor,
               textAlign: "center",
               maxWidth: 880,
+              transform: `translateY(${breathe}px)`,
             }}
           >
             {cleanSupporting}
@@ -988,6 +1402,7 @@ const SceneView: React.FC<{
         {isLastScene && (
           <div
             style={{
+              order: 2,
               padding: "18px 34px",
               borderRadius: 24,
               backgroundColor: palette.primary,
@@ -996,6 +1411,7 @@ const SceneView: React.FC<{
               fontSize: 36,
               fontWeight: 800,
               textAlign: "center",
+              transform: `scale(${1 + Math.sin(frame * 0.1) * 0.025})`,
             }}
           >
             {cleanCta}
@@ -1046,12 +1462,26 @@ const SceneView: React.FC<{
           />
         </div>
       </div>
+
+      {/* وميض القطع بين اللقطات */}
+      {cutFlash > 0.005 && (
+        <AbsoluteFill
+          style={{
+            zIndex: 9,
+            pointerEvents: "none",
+            backgroundColor: palette.accent,
+            opacity: cutFlash,
+          }}
+        />
+      )}
     </AbsoluteFill>
   );
 };
 
-export const HikayaTemplate: React.FC<HikayaEpisodeProps> = (props) => {
-  const data = props?.scenes?.length ? props : episodeProps;
+export const HikayaTemplate: React.FC<HikayaTemplateProps> = (props) => {
+  const data: HikayaTemplateProps = props?.scenes?.length
+    ? props
+    : (episodeProps as HikayaTemplateProps);
   const [timing, setTiming] = useState<SpeechTimingData | null>(null);
   const [handle] = useState(() => delayRender("Load speech timing JSON"));
 
@@ -1096,6 +1526,22 @@ export const HikayaTemplate: React.FC<HikayaEpisodeProps> = (props) => {
     });
   }, [data.scenes, data.fps, timing]);
 
+  // ── خطة التنويع: تتغير مع كل فيديو، وثابتة داخل الفيديو الواحد ──
+  const seed = useMemo(() => resolveSeed(data), [data]);
+  const maxShotSec = data.maxShotSeconds && data.maxShotSeconds > 0 ? data.maxShotSeconds : 3;
+
+  const shotPlan = useMemo(() => {
+    const plan = planEpisode(
+      data.scenes,
+      sceneDurations.map((d) => d.durationInFrames),
+      seed,
+      data.fps || 30,
+      maxShotSec
+    );
+    enforceNoStaticScenes(plan, maxShotSec, data.fps || 30);
+    return plan;
+  }, [data.scenes, data.fps, sceneDurations, seed, maxShotSec]);
+
   let runningFrame = 0;
 
   return (
@@ -1127,6 +1573,8 @@ export const HikayaTemplate: React.FC<HikayaEpisodeProps> = (props) => {
               sceneIndex={index}
               totalScenes={data.scenes.length}
               actualDurationSec={itemTiming.actualSec}
+              shots={shotPlan[index]}
+              seed={seed}
             />
           </Sequence>
         );
